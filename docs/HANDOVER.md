@@ -236,7 +236,7 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 | #8 | LM Studio 自動載入用了 context 128000、parallel 4，佔用約 20 GB，執行兩度因記憶體不足被中止 | 只改文件：README 說明如何明確載入（context 16384、parallel 1）。管線不負責啟動後端 |
 | #9、#10 | 同一個 7B 模型審查自己的觀察，G4 在兩次執行間會翻轉 | `review.llm` 與 `review.frames` |
 | #11 | 標註時很難把時間對回影片 | 標註頁 `vpp annotate`、術語表 |
-| #14 | 217 秒的長片產出 103 個 beat，每個剛好是一個區間；語音轉錄第一次實跑就因 faster-whisper 與 PyAV 版本不合而失敗 | `beats.unit: phase`、氣氛與對話欄位；轉錄改為自行讀取 WAV 取樣，不經 PyAV |
+| #15 | 217 秒的長片產出 103 個 beat，每個剛好是一個區間；語音轉錄第一次實跑就因 faster-whisper 與 PyAV 版本不合而失敗 | `beats.unit: phase`、氣氛與對話欄位；轉錄改為自行讀取 WAV 取樣，不經 PyAV |
 
 **Gate 全綠不代表內容正確。** 這次結果中已看到、Gate 抓不到的問題：
 
