@@ -109,9 +109,9 @@ def doctor(config_path: str, test_model: bool = True) -> int:
         tools_ok = all(passed for name, passed, _ in checks if name in ("ffmpeg", "ffprobe"))
         if ok and tools_ok and test_model:
             checks.append(("model test", *_check_model(cfg.llm)))
-        if cfg.cards.llm is not None:
-            text = cfg.cards.llm
-            checks.append(("cards backend", *_check_backend(text.api_base, text.api_key, text.model)))
+        for name, text in (("cards backend", cfg.cards.llm), ("review backend", cfg.review.llm)):
+            if text is not None:
+                checks.append((name, *_check_backend(text.api_base, text.api_key, text.model)))
         if cfg.audio.enabled:
             has = importlib.util.find_spec("faster_whisper") is not None
             checks.append(("faster-whisper", has, "installed" if has else "pip install 'vpp[audio]'"))

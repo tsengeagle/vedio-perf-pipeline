@@ -69,3 +69,5 @@ def test_doctor_skips_the_model_test_when_asked_or_when_the_model_is_missing(ser
 def test_doctor_checks_the_text_model_too(server, tmp_path, capsys):
     code, out = run_doctor(server, tmp_path, capsys, cards={"llm": {"api_base": server.url, "model": "writer"}})
     assert code == 1 and "[FAIL] cards backend: reachable, but model 'writer' is not listed" in out
+    code, out = run_doctor(server, tmp_path, capsys, review={"llm": {"api_base": server.url, "model": "judge"}})
+    assert code == 1 and "[FAIL] review backend: reachable, but model 'judge' is not listed" in out

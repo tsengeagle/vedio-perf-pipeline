@@ -140,7 +140,7 @@ def review(
     """Ask a model to look for spatial and temporal contradictions between beats. Feeds G4 and G5."""
     run_dir = Path(run_dir)
     observation, source = load_run(run_dir, cfg)
-    model_cfg = cfg.cards.llm or cfg.llm
+    model_cfg = cfg.review.llm or cfg.cards.llm or cfg.llm
     system = _read("review.md")
     sha = observation_sha(observation)
     key = _key(system, model_cfg, sha)

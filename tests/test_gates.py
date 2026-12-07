@@ -7,6 +7,7 @@ from fake_llm import FakeLLM, good_card, reply
 from test_pipeline import clip, go, load, make_cfg  # noqa: F401  (clip is a fixture)
 from vpp import cards, gates, textstages
 from vpp.cli import main
+from vpp.config import fingerprint
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 QUIET = {"log": lambda _: None, "backoff": 0}
@@ -102,6 +103,26 @@ def test_review_findings_fail_the_matching_gate(clip, server, tmp_path):  # noqa
     by, result = status(run_dir)
     assert (by["G4"], by["G5"]) == ("FAIL", "PASS")
     assert "A 左右位置矛盾" in result["gates"][3]["reason"]
+
+
+def test_review_can_use_its_own_model_without_redoing_the_cards(clip, server, tmp_path):  # noqa: F811
+    run_dir, cfg = full(clip, server, tmp_path)
+    assert load(run_dir, "review.json")["model"] == "fake"
+    writer = {"llm": {"api_base": server.url, "model": "writer"}}
+    judge = {"llm": {"api_base": server.url, "model": "judge"}}
+    assert fingerprint(make_cfg(server, review=judge)) == fingerprint(cfg)
+
+    # Without review.llm the review follows cards.llm, as before.
+    other = make_cfg(server, cards=writer)
+    assert textstages.review(run_dir, other, **QUIET)["model"] == "writer"
+
+    other = make_cfg(server, review=judge)
+    server.requests.clear()
+    assert textstages.review(run_dir, other, **QUIET)["model"] == "judge"
+    cards.generate(run_dir, other, **QUIET)
+    textstages.narrative(run_dir, other, **QUIET)
+    assert [(r["kind"], r["body"]["model"]) for r in server.requests] == [("review", "judge")]
+    assert "judge" in status(run_dir)[1]["gates"][3]["reason"]
 
 
 def test_failed_review_blocks_rather_than_passes(clip, server, tmp_path):  # noqa: F811

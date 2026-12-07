@@ -132,8 +132,9 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `audio.language` | 自動偵測 | 例如 `ja`、`zh`、`en` |
 | `audio.min_pause_seconds` | 1.0 | 超過此長度的無語音標為停頓 |
 | `cards.llm` | 沿用 `llm` | 生成卡、短文、審查用的文字模型，欄位同 `llm` |
+| `review.llm` | 沿用 `cards.llm` | 只換一致性審查（G4、G5）的模型，欄位同 `llm` |
 
-改動模式、模型、取樣、音訊設定、提示詞或來源影片，會產生新的執行目錄。改 `cards.llm` 不會讓觀察重跑。
+改動模式、模型、取樣、音訊設定、提示詞或來源影片，會產生新的執行目錄。改 `cards.llm` 或 `review.llm` 不會讓觀察重跑；改 `review.llm` 只會重跑審查，生成卡與短文沿用。
 
 ## 輸出
 

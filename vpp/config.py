@@ -13,7 +13,7 @@ PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 
 # Fields that do not change what the model is asked or what it sees.
 # The card stage is keyed separately, so changing it never invalidates observations.
-_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True}
+_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True}
 
 
 class _Strict(BaseModel):
@@ -73,12 +73,18 @@ class CardsConfig(_Strict):
     llm: Optional[LLMConfig] = None
 
 
+class ReviewConfig(_Strict):
+    # The consistency review behind G4 and G5; set this to have a different model check the observation.
+    llm: Optional[LLMConfig] = None
+
+
 class PipelineConfig(_Strict):
     llm: LLMConfig
     prompt_mode: PromptMode
     sampling: SamplingConfig = SamplingConfig()
     audio: AudioConfig = AudioConfig()
     cards: CardsConfig = CardsConfig()
+    review: ReviewConfig = ReviewConfig()
 
 
 def load_config(path: str | Path) -> PipelineConfig:
