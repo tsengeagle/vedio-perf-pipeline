@@ -10,9 +10,8 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 程式碼位置 | PR #1，分支 `claude/funny-hawking-p0wv1w` → `main`，尚未合併 |
-| CI | 最新 commit 在 Ubuntu、macOS、Windows 全部通過 |
-| Review | 尚無留言 |
+| 程式碼位置 | `main`（PR #1 已於 2026-12-07 合併） |
+| CI | 合併前的最後一個 commit 在 Ubuntu、macOS、Windows 全部通過 |
 | 真實執行 | 尚未進行；等待 Windows 機器上的第一次結果 |
 | Golden set | 尚未建立；`golden/` 下只有說明文件 |
 
@@ -182,7 +181,7 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 
 ### 9.1 第一次真實執行（Windows，NVIDIA 8 GB）
 
-安裝步驟見 README 的「Windows（PowerShell）逐步」。PR 未合併前要先切到 `claude/funny-hawking-p0wv1w` 分支。
+安裝步驟見 README 的「Windows（PowerShell）逐步」，直接使用 `main`。
 
 第一次用保守設定，一次只引入一個變數：
 
@@ -251,7 +250,6 @@ audio:
 - 調整提示詞。
 - 在 Mac mini 上重跑同一份 golden set，並比較更大的 VLM。
 - 訂出各指標的合格門檻，寫成本機 Gate。
-- 合併 PR #1（需要使用者決定時機）。
 
 ## 10. 常見修改怎麼做
 
