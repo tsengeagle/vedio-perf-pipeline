@@ -23,7 +23,7 @@ from .planning import (
     split_by_frame_budget,
 )
 from .schema import CoarseScan, Observation
-from .timeline import build_timeline, slice_timeline
+from .timeline import build_timeline, slice_timeline, sound_activity
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
 Transcriber = Callable[[Path, object], list]
@@ -143,18 +143,31 @@ def _labels(frames: dict[str, float], paths: dict[str, Path]) -> list[tuple[str,
 
 
 def _audio_timeline(video, info, cfg, run_dir: Path, transcriber: Optional[Transcriber]):
-    if not cfg.audio.enabled:
-        return [], "未讀取"
+    """Returns (speech timeline or None, sound activity or None, status text for the report)."""
+    wanted = cfg.audio.enabled or cfg.audio.sound_activity
+    if not wanted:
+        return None, None, "未讀取"
     if not info.has_audio:
-        return [], "原片無音軌"
-    cache = run_dir / "audio_timeline.json"
-    timeline = _read_json(cache)
-    if timeline is None:
-        wav = media.extract_wav(video, run_dir / "audio.wav")
-        segments = (transcriber or audio.transcribe)(wav, cfg.audio)
-        timeline = build_timeline(segments, cfg.audio.min_pause_seconds, info.duration)
-        store.write_json(cache, timeline)
-    return timeline, "已讀取（語音辨識逐字稿與停頓；非語音聲音未分析）"
+        return None, None, "原片無音軌"
+    speech = sounds = None
+    if cfg.audio.enabled:
+        cache = run_dir / "audio_timeline.json"
+        speech = _read_json(cache)
+        if speech is None:
+            wav = media.extract_wav(video, run_dir / "audio.wav")
+            segments = (transcriber or audio.transcribe)(wav, cfg.audio)
+            speech = build_timeline(segments, cfg.audio.min_pause_seconds, info.duration)
+            store.write_json(cache, speech)
+    if cfg.audio.sound_activity:
+        cache = run_dir / "sound_activity.json"
+        sounds = _read_json(cache)
+        if sounds is None:
+            silences = media.detect_silences(video, cfg.audio.silence_db, cfg.audio.min_silence_seconds)
+            sounds = sound_activity(silences, info.duration)
+            store.write_json(cache, sounds)
+    parts = (["語音逐字稿與停頓"] if speech is not None else []) + (["聲音活動（有無聲音）"] if sounds is not None else [])
+    missing = "聲音的內容未分析" if speech is not None else "未轉錄語音，聲音的內容未分析"
+    return speech, sounds, f"已讀取：{'、'.join(parts)}；{missing}"
 
 
 def _detected_cuts(video, cfg, run_dir: Path) -> Optional[list[float]]:
@@ -208,7 +221,7 @@ def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff, c
 
 def _user_text(
     window: Window, frames: dict[str, float], cuts, characters: list[dict], previous: str,
-    timeline: list, audio_status: str,
+    timeline, sounds, audio_status: str,
 ) -> str:
     iv = window.interval
     stamps = list(frames.values())
@@ -228,12 +241,14 @@ def _user_text(
         lines += ["", "### 已知角色（沿用代號）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
     if previous:
         lines += ["", "### 前一區間結束時的狀態", previous]
-    lines += ["", "### 音訊時間軸"]
-    if not timeline:
-        lines.append(f"（{audio_status}）")
-    else:
-        hits = slice_timeline(timeline, iv.start, iv.end)
-        lines += [f"[{e['start']:.2f}s - {e['end']:.2f}s] {e['text']}" for e in hits] or ["（此區間無語音）"]
+    fmt = lambda entries: [f"[{e['start']:.2f}s - {e['end']:.2f}s] {e['text']}" for e in entries]  # noqa: E731
+    if timeline is None and sounds is None:
+        lines += ["", "### 音訊時間軸", f"（{audio_status}）"]
+    if timeline is not None:
+        lines += ["", "### 音訊時間軸"] + (fmt(slice_timeline(timeline, iv.start, iv.end)) or ["（此區間無語音）"])
+    if sounds is not None:
+        lines += ["", "### 聲音活動（只表示有無聲音，不代表內容）"]
+        lines += fmt(slice_timeline(sounds, iv.start, iv.end)) or ["（無資料）"]
     return "\n".join(lines)
 
 
@@ -257,7 +272,7 @@ def run(
     log(f"[init] {video.name} {info.duration:.2f}s -> {run_dir}")
 
     stats = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
-    timeline, audio_status = _audio_timeline(video, info, cfg, run_dir, transcriber)
+    timeline, sounds, audio_status = _audio_timeline(video, info, cfg, run_dir, transcriber)
     detected = _detected_cuts(video, cfg, run_dir)
     plan = _plan(video, info, cfg, prompts, run_dir, stats, log, backoff, detected)
     windows = build_windows(plan, cfg)
@@ -276,7 +291,7 @@ def run(
             )
             frames = {fid: window.frames[fid] for fid in paths}
             make_text = lambda part, prev: _user_text(  # noqa: E731
-                window, part, detected, characters, prev, timeline, audio_status)
+                window, part, detected, characters, prev, timeline, sounds, audio_status)
             call_started = time.monotonic()
             answer = _observe(cfg.llm, prompts["observe"], make_text, frames, paths, previous, backoff)
             stats["llm_calls"] += answer["attempts"]
@@ -367,3 +382,28 @@ def run(
     store.write_text(run_dir / "report.md", report.render(source, health, observation, records))
     log(f"[done] {health['beats']} beats, windows {by_status}, report: {run_dir / 'report.md'}")
     return run_dir, health
+
+
+INTERMEDIATE = ("frames", "audio.wav")
+
+
+def clean(run_dir: Path) -> int:
+    """Delete files that can be regenerated (downscaled frames, extracted audio). Returns bytes freed.
+
+    Checkpoints, evidence PNGs and reports are kept, so a cleaned run still resumes and still passes its gates.
+    """
+    import shutil
+
+    run_dir = Path(run_dir)
+    if not (run_dir / "manifest.json").is_file():
+        raise ValueError(f"{run_dir} is not a run directory")
+    freed = 0
+    for name in INTERMEDIATE:
+        target = run_dir / name
+        if target.is_dir():
+            freed += sum(f.stat().st_size for f in target.rglob("*") if f.is_file())
+            shutil.rmtree(target)
+        elif target.is_file():
+            freed += target.stat().st_size
+            target.unlink()
+    return freed

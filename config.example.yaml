@@ -13,8 +13,9 @@ sampling:
   scene_threshold: 0.3                    # 剪接點偵測門檻；誤判多就調高
 
 audio:
-  enabled: true
+  enabled: true                           # 語音轉錄（faster-whisper）
   language: "ja"
+  sound_activity: true                    # 有聲音／靜音時間軸（只需 ffmpeg）
 
 # 生成卡是純文字階段；想用不同的（例如較強的文字）模型時再啟用
 # cards:

@@ -177,3 +177,22 @@ def make_test_image(out: Path) -> Path:
         "-filter_complex", "hstack", "-frames:v", "1", str(out),
     ])
     return out
+
+
+def detect_silences(path: Path, noise_db: float, min_seconds: float) -> list[tuple[float, float]]:
+    """(start, end) of every stretch quieter than `noise_db` for at least `min_seconds`."""
+    err = _run([
+        find_tool("ffmpeg"), "-hide_banner", "-nostats", "-v", "info", "-i", str(path), "-vn",
+        "-af", f"silencedetect=noise={noise_db}dB:d={min_seconds}", "-f", "null", "-",
+    ]).stderr.decode("utf-8", "replace")
+    silences: list[tuple[float, float]] = []
+    start = None
+    for kind, value in re.findall(r"silence_(start|end): (-?[0-9.]+)", err):
+        if kind == "start":
+            start = max(0.0, float(value))
+        elif start is not None:
+            silences.append((round(start, 2), round(float(value), 2)))
+            start = None
+    if start is not None:  # silence that runs to the end of the file
+        silences.append((round(start, 2), float("inf")))
+    return silences

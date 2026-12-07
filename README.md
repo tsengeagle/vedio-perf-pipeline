@@ -10,8 +10,8 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 單元與整合測試（134 個） | 三個平台的 CI 通過 |
-| ffmpeg 抽幀、關鍵幀、場景偵測 | 以真實 ffmpeg 對合成影片測試 |
+| 單元與整合測試（140 個） | 三個平台的 CI 通過 |
+| ffmpeg 抽幀、關鍵幀、場景偵測、靜音偵測 | 以真實 ffmpeg 對合成影片測試 |
 | 模型相關流程 | 只對假的 OpenAI 相容伺服器測試 |
 | 真實 VLM 的輸出品質與 JSON 穩定度 | 未驗證 |
 | Ollama、LM Studio 對結構化輸出的相容性 | 未驗證 |
@@ -82,11 +82,12 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 |---|---|
 | `vpp doctor --config C [--skip-model-test]` | 檢查 Python、ffmpeg、設定檔、後端與模型（含一次實際的看圖測試）、faster-whisper |
 | `vpp probe VIDEO` | 顯示片長、解析度、FPS、編碼、有無音軌 |
-| `vpp run VIDEO --config C [--out DIR] [--cards] [--full]` | 觀察階段；`--cards` 加生成卡；`--full` 再加短文與審查 |
+| `vpp run VIDEO或資料夾 --config C [--out DIR] [--cards] [--full] [--clean]` | 觀察階段；`--cards` 加生成卡；`--full` 再加短文與審查；`--clean` 結束後刪除中間檔。給資料夾時逐支處理其中的影片，各自獨立交付 |
 | `vpp cards RUN --config C` | 每個 beat 產生一張生成卡 |
 | `vpp narrative RUN --config C` | 完整表演短文 |
 | `vpp review RUN --config C` | 空間與時間一致性的模型審查（供 G4、G5） |
 | `vpp gates RUN` | 重算 G1–G7 總表 |
+| `vpp clean RUN` | 刪除可重新產生的中間檔（縮圖、`audio.wav`）；檢查點、證據幀與報告保留，仍可續跑 |
 | `vpp sheet VIDEO [--fps 2]` | 帶影格 ID 與時間碼的 HTML 縮圖總表（標註用） |
 | `vpp golden check [DIR]` | 檢查 golden set 清單、標註與覆核檔 |
 | `vpp eval score --golden G --pred P --out DIR [--reviews R]` | 對照標註評分 |
@@ -124,7 +125,9 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `sampling.vlm_image_max_width` | 768 | 送給模型的縮圖寬度；證據幀仍為原解析度 |
 | `sampling.scene_detection` | `true` | 以 ffmpeg 偵測剪接點；`false` 改用模型回報 |
 | `sampling.scene_threshold` | 0.3 | 場景變化分數門檻 |
-| `audio.enabled` | `true` | 是否轉錄語音 |
+| `audio.enabled` | `true` | 是否轉錄語音（需要 faster-whisper） |
+| `audio.sound_activity` | `true` | 是否以音量偵測「有聲音／靜音」時間軸（只需要 ffmpeg；只表示有無聲音，不代表內容） |
+| `audio.silence_db` / `min_silence_seconds` | -35 / 0.5 | 低於此音量、持續此秒數以上視為靜音 |
 | `audio.model_size` / `device` / `compute_type` | `large-v3-turbo` / `cpu` / `int8` | faster-whisper 參數 |
 | `audio.language` | 自動偵測 | 例如 `ja`、`zh`、`en` |
 | `audio.min_pause_seconds` | 1.0 | 超過此長度的無語音標為停頓 |
@@ -145,7 +148,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `cards/index.md` | 卡片清單、未產出的卡、建議最先測試的卡 |
 | `cards/card_NNN.md` | 來源、必須保留與允許變更、生成設計項目、英文 Prompt、驗收條件、證據幀 |
 | `cards/card_NNN.prompt.txt` | 只有英文 Prompt，可直接貼入影片模型或交給腳本 |
-| `source.json`、`shots.json`、`plan.json`、`audio_timeline.json`、`review.json` | 各階段的中間結果 |
+| `source.json`、`shots.json`、`plan.json`、`audio_timeline.json`、`sound_activity.json`、`review.json` | 各階段的中間結果 |
 | `windows/wNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
 
 ## 狀態
@@ -187,4 +190,4 @@ pip install -e ".[dev]"
 pytest
 ```
 
-CI（`.github/workflows/test.yml`）在每次 push 與 PR 時於 Ubuntu、macOS、Windows 執行全部測試。
+CI（`.github/workflows/test.yml`）在 PR 與推送到 `main` 時於 Ubuntu、macOS、Windows 執行全部測試；沒有開 PR 的分支不會觸發。

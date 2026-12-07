@@ -34,3 +34,25 @@ def build_timeline(
 
 def slice_timeline(timeline: list[dict], start: float, end: float) -> list[dict]:
     return [e for e in timeline if e["end"] > start and e["start"] < end]
+
+
+def sound_activity(silences: list[tuple[float, float]], duration: float) -> list[dict]:
+    """Alternating sound / silence entries covering the whole duration.
+
+    Says only whether there was sound, never what the sound was.
+    """
+    out: list[dict] = []
+
+    def add(start: float, end: float, kind: str) -> None:
+        start, end = round(max(0.0, start), 2), round(min(duration, end), 2)
+        if end - start >= 0.05:
+            label = "有聲音" if kind == "sound" else "靜音"
+            out.append({"start": start, "end": end, "type": kind, "text": f"<{label} {end - start:.2f}s>"})
+
+    cursor = 0.0
+    for start, end in sorted(silences):
+        add(cursor, start, "sound")
+        add(start, end, "silence")
+        cursor = max(cursor, min(end, duration))
+    add(cursor, duration, "sound")
+    return out

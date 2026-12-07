@@ -62,6 +62,10 @@ class AudioConfig(_Strict):
     compute_type: str = "int8"
     language: Optional[str] = None
     min_pause_seconds: float = Field(1.0, gt=0)
+    # Energy-based sound/silence timeline. Independent of transcription; needs only ffmpeg.
+    sound_activity: bool = True
+    silence_db: float = Field(-35.0, lt=0)
+    min_silence_seconds: float = Field(0.5, gt=0)
 
 
 class CardsConfig(_Strict):

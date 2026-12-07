@@ -1,6 +1,8 @@
 name: test
+# One run per commit: pushes to main, and pull requests. A branch without a PR is not tested.
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read

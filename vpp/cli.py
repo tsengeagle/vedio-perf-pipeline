@@ -278,14 +278,32 @@ def _gates(run_dir: Path) -> dict:
     return result
 
 
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+
+
+def _run_one(video: Path, cfg, out, args) -> int:
+    run_dir, health = pipeline.run(video, cfg, out)
+    # 0: everything asked for succeeded; 2: finished with gaps (see report and gates), rerun to retry.
+    ok = health["complete"]
+    if ok and (args.cards or args.full):
+        ok = cards.generate(run_dir, cfg)["complete"]
+    if health["complete"] and args.full:
+        ok = textstages.narrative(run_dir, cfg)["status"] == "OK" and ok
+        ok = textstages.review(run_dir, cfg)["status"] == "OK" and ok
+    result = _gates(run_dir)
+    if args.clean:
+        print(f"freed {pipeline.clean(run_dir) / 1e6:.1f} MB of intermediate files")
+    return 0 if (result["dod"] if args.full else ok) else 2
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vpp")
     sub = parser.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("doctor", help="check tools, config and backend")
     d.add_argument("--config", default="config.yaml")
     d.add_argument("--skip-model-test", action="store_true", help="do not send a test image to the model")
-    r = sub.add_parser("run", help="analyse a video (resumes an unfinished run)")
-    r.add_argument("video")
+    r = sub.add_parser("run", help="analyse a video, or every video in a folder (resumes unfinished runs)")
+    r.add_argument("video", help="a video file, or a folder of video files")
     r.add_argument("--config", default="config.yaml")
     r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
     r.add_argument("--cards", action="store_true", help="also generate cards when every window succeeded")
@@ -298,7 +316,9 @@ def _parser() -> argparse.ArgumentParser:
         c = sub.add_parser(name, help=text)
         c.add_argument("run_dir")
         c.add_argument("--config", default="config.yaml")
+    r.add_argument("--clean", action="store_true", help="delete regenerable intermediate files afterwards")
     sub.add_parser("gates", help="recompute the G1-G7 summary of a run").add_argument("run_dir")
+    sub.add_parser("clean", help="delete regenerable intermediate files of a run").add_argument("run_dir")
     p = sub.add_parser("probe", help="print source video metadata")
     p.add_argument("video")
     s = sub.add_parser("sheet", help="HTML contact sheet with frame IDs and timestamps")
@@ -331,16 +351,27 @@ def main(argv: list[str] | None = None) -> int:
             return doctor(args.config, not args.skip_model_test)
         if args.cmd == "run":
             cfg = load_config(args.config)
-            run_dir, health = pipeline.run(Path(args.video), cfg, args.out)
-            # 0: everything asked for succeeded; 2: finished with gaps (see report and gates), rerun to retry.
-            ok = health["complete"]
-            if ok and (args.cards or args.full):
-                ok = cards.generate(run_dir, cfg)["complete"]
-            if health["complete"] and args.full:
-                ok = textstages.narrative(run_dir, cfg)["status"] == "OK" and ok
-                ok = textstages.review(run_dir, cfg)["status"] == "OK" and ok
-            result = _gates(run_dir)
-            return 0 if (result["dod"] if args.full else ok) else 2
+            target = Path(args.video)
+            if not target.is_dir():
+                return _run_one(target, cfg, args.out, args)
+            videos = sorted(p for p in target.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES)
+            if not videos:
+                raise ValueError(f"no video files in {target}")
+            # Each video is analysed and delivered independently; one failure does not stop the rest.
+            codes = {}
+            for video in videos:
+                try:
+                    codes[video.name] = _run_one(video, cfg, Path(args.out) / video.stem if args.out else None, args)
+                except (media.MediaError, audio.AudioUnavailable, OSError, ValueError) as exc:
+                    print(f"error: {video.name}: {exc}", file=sys.stderr)
+                    codes[video.name] = 1
+            for name, code in codes.items():
+                print(f"[{ {0: 'done', 2: 'incomplete'}.get(code, 'error') }] {name}")
+            return 0 if not any(codes.values()) else 2
+        if args.cmd == "clean":
+            freed = pipeline.clean(Path(args.run_dir))
+            print(f"freed {freed / 1e6:.1f} MB in {args.run_dir}")
+            return 0
         if args.cmd in ("cards", "narrative", "review", "gates"):
             run_dir = Path(args.run_dir)
             if args.cmd == "gates":
