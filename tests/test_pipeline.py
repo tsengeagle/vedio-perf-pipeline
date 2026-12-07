@@ -154,7 +154,8 @@ def test_frames_the_model_was_not_shown_are_rejected(clip, server, tmp_path):
     first = obs["beats"][0]
     assert (first["start"], first["end"], first["desc"]) == (1.0, 2.0, "real")
     assert first["keyframes"][0]["frame"] == "F0002" and first["keyframes"][0]["file"]  # fallback evidence
-    assert obs["shots"] == [2.0]
+    # The model's own cut report is kept for reference; detected cuts are authoritative.
+    assert obs["model_shots"] == [2.0] and obs["shots"] == []
     assert health["rejected_references"] == 4
 
 

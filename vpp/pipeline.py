@@ -107,7 +107,20 @@ def _audio_timeline(video, info, cfg, run_dir: Path, transcriber: Optional[Trans
     return timeline, "已讀取（語音辨識逐字稿與停頓；非語音聲音未分析）"
 
 
-def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff) -> list[Interval]:
+def _detected_cuts(video, cfg, run_dir: Path) -> Optional[list[float]]:
+    """None when detection is switched off (the model's own cut reports are used instead)."""
+    if not cfg.sampling.scene_detection:
+        return None
+    cache = run_dir / "shots.json"
+    cached = _read_json(cache)
+    if cached is None:
+        cached = {"threshold": cfg.sampling.scene_threshold,
+                  "cuts": media.detect_cuts(video, cfg.sampling.scene_threshold)}
+        store.write_json(cache, cached)
+    return cached["cuts"]
+
+
+def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff, cuts) -> list[Interval]:
     cache = run_dir / "plan.json"
     cached = _read_json(cache)
     if cached is not None:
@@ -135,17 +148,29 @@ def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff) -
                 end = frames.get(item.end_frame.strip().upper())
                 if start is not None and end is not None:
                     raw.append({"start": start, "end": end + 1.0 / samp.coarse_fps, "reason": item.reason})
+        # A cut is always worth a close look on both sides.
+        raw += [{"start": cut - 1.0, "end": cut + 1.0, "reason": "剪接點"} for cut in cuts or []]
         fine, _ = normalize_intervals(raw, info.duration, samp.chunk_seconds)
         plan = plan_two_tier(fine, info.duration, samp.chunk_seconds)
     store.write_json(cache, [asdict(iv) for iv in plan])
     return plan
 
 
-def _user_text(window: Window, characters: list[dict], previous: str, timeline: list, audio_status: str) -> str:
+def _user_text(
+    window: Window, frames: dict[str, float], cuts, characters: list[dict], previous: str,
+    timeline: list, audio_status: str,
+) -> str:
     iv = window.interval
     lines = [f"## 分析區間：{iv.start:.2f}s 至 {iv.end:.2f}s"]
     if iv.reason:
         lines.append(f"定位原因：{iv.reason}")
+    inside = []
+    for cut in cuts or []:
+        first = next((fid for fid, ts in frames.items() if ts >= cut - 1e-6), None)
+        if iv.start < cut < iv.end and first:
+            inside.append(f"- {cut:.2f}s（{first} 起為新鏡頭）")
+    if inside:
+        lines += ["", "### 已偵測到的剪接點（beat 不得跨越）"] + inside
     if characters:
         lines += ["", "### 已知角色（沿用代號）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
     if previous:
@@ -180,7 +205,8 @@ def run(
 
     stats = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
     timeline, audio_status = _audio_timeline(video, info, cfg, run_dir, transcriber)
-    plan = _plan(video, info, cfg, prompts, run_dir, stats, log, backoff)
+    detected = _detected_cuts(video, cfg, run_dir)
+    plan = _plan(video, info, cfg, prompts, run_dir, stats, log, backoff, detected)
     windows = build_windows(plan, cfg)
 
     records: list[dict] = []
@@ -196,7 +222,7 @@ def run(
                 video, run_dir / "frames" / f"w{window.n:04d}", window.frames, cfg.sampling.vlm_image_max_width
             )
             frames = {fid: window.frames[fid] for fid in paths}
-            text = _user_text(window, characters, previous, timeline, audio_status)
+            text = _user_text(window, frames, detected, characters, previous, timeline, audio_status)
             answer = ask_json(cfg.llm, prompts["observe"], text, _labels(frames, paths), Observation, backoff)
             stats["llm_calls"] += answer["attempts"]
             for key in ("prompt_tokens", "completion_tokens"):
@@ -225,6 +251,10 @@ def run(
         cuts += resolved["shots"]
         rejected += len(resolved["rejected"])
     beats = merge_beats(beats)
+    model_cuts = merge_cuts(cuts)
+    shots = detected if detected is not None else model_cuts
+    for beat in beats:
+        beat["shot"] = 1 + sum(cut <= beat["start"] + 1e-6 for cut in shots)
 
     written = failed = 0
     for beat in beats:
@@ -238,7 +268,11 @@ def run(
                 kf["file"] = None
                 failed += 1
 
-    observation = {"video": video.stem, "characters": characters, "setting": setting, "shots": merge_cuts(cuts), "beats": beats}
+    observation = {
+        "video": video.stem, "characters": characters, "setting": setting, "shots": shots,
+        "shots_source": "model" if detected is None else f"ffmpeg scene score > {cfg.sampling.scene_threshold:g}",
+        "model_shots": model_cuts, "beats": beats,
+    }
     by_status: dict[str, int] = {}
     for record in records:
         by_status[record["status"]] = by_status.get(record["status"], 0) + 1

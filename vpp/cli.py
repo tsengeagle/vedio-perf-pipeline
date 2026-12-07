@@ -9,9 +9,10 @@ import sys
 import urllib.error
 import urllib.request
 
+import os
 from pathlib import Path
 
-from . import audio, cards, gates, golden, media, pipeline, scoring, store, textstages
+from . import audio, cards, gates, golden, humanreview, media, pipeline, scoring, store, textstages
 from .config import load_config
 from .sheet import build_sheet
 
@@ -110,21 +111,45 @@ def golden_check(directory: str) -> int:
             report("FAIL", f"{path.name}: {problem}")
         if not problems:
             report("PASS", f"{path.name}: {len(ann.beats)} beats, {len(ann.shots)} cuts")
+    for path in sorted((root / "reviews").glob("*.yaml")):
+        try:
+            reviews = humanreview.load(path, path.stem)
+        except golden.GoldenError as exc:
+            report("FAIL", str(exc))
+            continue
+        pending = sum(e.verdict is None for e in reviews.entries)
+        report("PASS", f"reviews/{path.name}: {len(reviews.entries) - pending} reviewed, {pending} pending")
     for missing in sorted(set(entries) - annotated):
         report("WARN", f"manifest video '{missing}' has no annotation file")
     return 1 if failures else 0
 
 
-def eval_score(golden_path: str, pred_path: str, out_dir: str) -> int:
+def _relative(target: Path, start: Path) -> str:
+    try:
+        return Path(os.path.relpath(target.resolve(), start.resolve())).as_posix()
+    except ValueError:  # different drives on Windows
+        return target.resolve().as_posix()
+
+
+def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str | None) -> int:
     ann = golden.load_annotation(Path(golden_path))
     pred = json.loads(Path(pred_path).read_text(encoding="utf-8"))
     metrics = scoring.score(pred, ann.model_dump())
-    store.write_json(Path(out_dir) / "metrics.json", metrics)
-    store.write_text(Path(out_dir) / "eval_report.md", scoring.render_report(ann.video, metrics))
+    run_dir, out = Path(pred_path).parent, Path(out_dir)
+    if reviews_path:
+        reviews = humanreview.load(Path(reviews_path), ann.video)
+        base = _relative(run_dir, Path(reviews_path).parent)
+        metrics.update(humanreview.sync(reviews, metrics["pairs"], base))
+        humanreview.save(Path(reviews_path), reviews)
+    store.write_json(out / "metrics.json", metrics)
+    store.write_text(out / "eval_report.md", scoring.render_report(ann.video, metrics, _relative(run_dir, out)))
     for metric in scoring.DIRECTION:
-        value = metrics[metric]
+        value = metrics.get(metric)
         print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
-    print(f"written: {Path(out_dir) / 'eval_report.md'}")
+    if reviews_path:
+        print(f"descriptions: {metrics['description_reviewed']} reviewed, "
+              f"{metrics['description_pending']} pending in {reviews_path}")
+    print(f"written: {out / 'eval_report.md'}")
     return 0
 
 
@@ -176,6 +201,7 @@ def _parser() -> argparse.ArgumentParser:
     es.add_argument("--golden", required=True)
     es.add_argument("--pred", required=True)
     es.add_argument("--out", required=True)
+    es.add_argument("--reviews", default=None, help="human review file to read verdicts from and queue new items in")
     ec = e.add_parser("compare")
     ec.add_argument("before")
     ec.add_argument("after")
@@ -226,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "golden":
             return golden_check(args.dir)
         if args.sub == "score":
-            return eval_score(args.golden, args.pred, args.out)
+            return eval_score(args.golden, args.pred, args.out, args.reviews)
         return eval_compare(args.before, args.after)
     except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

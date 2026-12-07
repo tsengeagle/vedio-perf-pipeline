@@ -40,13 +40,13 @@ def render(source: dict, health: dict, observation: dict, windows: list[dict]) -
         ]
         out.append("")
     cuts = ", ".join(f"{c:.2f}s" for c in observation["shots"]) or "無"
-    out += ["## 剪接點", "", cuts, "", "## 表演節拍", ""]
+    out += [f"## 剪接點（來源：{observation['shots_source']}）", "", cuts, "", "## 表演節拍", ""]
     if not observation["beats"]:
         out.append("未記錄到節拍。")
     for i, beat in enumerate(observation["beats"], 1):
         tags = ", ".join(beat["tags"]) or "-"
         out += [
-            f"### Beat {i:03d}：{beat['start']:.2f}s – {beat['end']:.2f}s",
+            f"### Shot {beat['shot']:02d} / Beat {i:03d}：{beat['start']:.2f}s – {beat['end']:.2f}s",
             "",
             f"- 主動者：{beat['initiator'] or 'unknown'}　標籤：{tags}",
             "",

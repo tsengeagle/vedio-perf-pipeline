@@ -15,6 +15,7 @@ DIRECTION = {
     "beat_recall": True,
     "beat_start_mae": False,
     "initiator_accuracy": True,
+    "description_correct_rate": True,
 }
 
 
@@ -82,6 +83,7 @@ def score(pred: dict, gold: dict) -> dict:
                 "pred_start": p_beats[pi]["start"],
                 "gold_note": g_beats[gi].get("note", ""),
                 "pred_desc": p_beats[pi].get("desc", ""),
+                "pred_keyframes": [k["file"] for k in p_beats[pi].get("keyframes", []) if k.get("file")],
             }
             for pi, gi in matched
         ],
@@ -108,17 +110,35 @@ def _fmt(value: Optional[float]) -> str:
     return "n/a" if value is None else f"{value:.3f}"
 
 
-def render_report(video: str, metrics: dict) -> str:
+_VERDICT = {"correct": "正確", "partial": "部分正確", "wrong": "錯誤", None: "待覆核"}
+
+
+def render_report(video: str, metrics: dict, image_base: str = "") -> str:
+    """`image_base` is the path from the report to the run directory holding the keyframes."""
     lines = [f"# Eval report: {video}", "", "| metric | value |", "|---|---|"]
     lines += [f"| {m} | {_fmt(metrics.get(m))} |" for m in DIRECTION]
-    lines += ["", "## Matched beats (judge the description by hand)", "",
-              "| gold start | pred start | gold note | model description |", "|---|---|---|---|"]
-    for p in metrics["pairs"]:
-        cells = [f"{p['gold_start']:.2f}", f"{p['pred_start']:.2f}", p["gold_note"], p["pred_desc"]]
-        lines.append("| " + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in cells) + " |")
+    if "description_reviewed" in metrics:
+        lines += [
+            "",
+            f"人工覆核：已覆核 {metrics['description_reviewed']} 筆，待覆核 {metrics['description_pending']} 筆。",
+        ]
+    lines += ["", "## Matched beats", ""]
+    for n, p in enumerate(metrics["pairs"], 1):
+        lines += [
+            f"### {n}. gold {p['gold_start']:.2f}s / pred {p['pred_start']:.2f}s"
+            + (f" — {_VERDICT[p.get('verdict')]}" if "verdict" in p else ""),
+            "",
+            f"- 標註：{p['gold_note'] or '-'}",
+            f"- 模型：{p['pred_desc'] or '-'}",
+        ]
+        if p.get("key"):
+            lines.append(f"- 覆核鍵：`{p['key']}`")
+        lines.append("")
+        if image_base:
+            lines += [f"![]({image_base}/{f})" for f in p.get("pred_keyframes", [])] + [""]
     for title, key in (("Missed (in golden, not found)", "missed"), ("Spurious (found, not in golden)", "spurious")):
-        lines += ["", f"## {title}", ""] + ([f"- {x}" for x in metrics[key]] or ["- none"])
-    return "\n".join(lines) + "\n"
+        lines += [f"## {title}", ""] + ([f"- {x}" for x in metrics[key]] or ["- none"]) + [""]
+    return "\n".join(lines)
 
 
 def render_compare(rows: list[dict]) -> str:

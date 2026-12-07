@@ -10,6 +10,7 @@ sampling:
   strategy: "two_pass"
   coarse_fps: 0.5
   fine_fps: 2.0
+  scene_threshold: 0.3                    # 剪接點偵測門檻；誤判多就調高
 
 audio:
   enabled: true

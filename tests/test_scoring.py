@@ -37,6 +37,7 @@ def test_score_shots_and_beats():
     # Model labels are arbitrary: best mapping is P1->A, P2->B, giving 2 of 3.
     assert m["initiator_accuracy"] == pytest.approx(2 / 3)
     assert m["initiator_scored"] == 3
+    assert m["pairs"][0]["pred_keyframes"] == []
     assert [(p["gold_note"], p["pred_desc"]) for p in m["pairs"]] == [("g1", "p1"), ("g2", "p2"), ("g3", "p3")]
     assert m["missed"] == ["g4"] and m["spurious"] == ["extra"]
 

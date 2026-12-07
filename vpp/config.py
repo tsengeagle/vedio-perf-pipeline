@@ -42,6 +42,9 @@ class SamplingConfig(_Strict):
     chunk_seconds: float = Field(25.0, gt=0)
     overlap_seconds: float = Field(2.0, ge=0)
     vlm_image_max_width: int = Field(768, gt=0)
+    # Cuts come from ffmpeg's scene score instead of the model. Raise the threshold if it over-detects.
+    scene_detection: bool = True
+    scene_threshold: float = Field(0.3, gt=0, lt=1)
 
     @model_validator(mode="after")
     def _check(self) -> "SamplingConfig":

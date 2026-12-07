@@ -141,7 +141,7 @@ def test_rule_checks_catch_beats_across_cuts_and_unknown_initiators(clip, server
                        "keyframes": [{"frame": ids[2], "role": "before"}, {"frame": ids[0], "role": "after"}]}],
         }))
     server.script = [odd]
-    cfg = make_cfg(server)
+    cfg = make_cfg(server, sampling={"scene_detection": False})  # use the model's cut report
     run_dir, _ = go(clip, cfg, tmp_path)
     textstages.review(run_dir, cfg, **QUIET)  # the model sees nothing wrong; the rules still fail
     by, result = status(run_dir)

@@ -16,14 +16,13 @@
 
 ## 現況
 
-全部階段已可執行：觀察（取樣、呼叫 VLM、依影格 ID 擷取原片關鍵幀）、生成卡、完整表演短文、一致性審查，以及 G1–G7 Gate 總表。
+全部階段已可執行：場景偵測、觀察（取樣、呼叫 VLM、依影格 ID 擷取原片關鍵幀）、生成卡、完整表演短文、一致性審查，以及 G1–G7 Gate 總表。
 
 | 狀態 | 項目 |
 |---|---|
 | 已用假的 OpenAI 相容伺服器做整合測試 | 切分、續跑、重試、BLOCKED / TRUNCATED / INVALID / FAILED 標記、兩階段取樣、評分、生成卡、短文、審查、Gate 總表 |
 | 尚未用真實模型驗證 | 任何 VLM 的實際輸出品質、`response_format` 在 Ollama / LM Studio 上的相容性 |
 | 尚未執行過 | `vpp/audio.py`（faster-whisper）；測試以注入的假轉錄器代替 |
-| 尚未實作 | 確定性場景偵測、人工覆核檔 |
 
 ## 使用
 
@@ -52,6 +51,16 @@ vpp run /path/to/clip.mp4 --config config.yaml
 | TRUNCATED | 輸出達到 `max_tokens` | 調高 `max_tokens` 或調低 `max_frames_per_call` |
 | INVALID | 重試後仍無法解析成約定的 JSON | 檢查點內保留原始回覆 |
 | FAILED | 連線或 HTTP 錯誤 | 訊息含後端回傳內容 |
+
+## 剪接點
+
+剪接點預設由 ffmpeg 的場景變化分數決定（`sampling.scene_threshold`，預設 0.3），不由模型判斷；同一支影片、同一門檻、同一版 ffmpeg 的結果固定。
+
+- 偵測到的剪接點會告知模型（以它看得到的影格 ID 表示），並要求 beat 不得跨越；跨越的 beat 會讓 G5 判 FAIL。
+- `two_pass` 下，每個剪接點前後一秒一律精讀。
+- 每個 beat 會標上所屬的 Shot 編號。
+- 溶接與淡入淡出是漸變，通常偵測不到。誤判偏多時調高門檻，漏判偏多時調低，並用 golden set 的 `shot_precision` / `shot_recall` 驗證。
+- 設 `sampling.scene_detection: false` 可改回採用模型回報的剪接點。
 
 ## 生成卡
 
@@ -111,9 +120,10 @@ vpp gates <執行目錄>                                     # 重算 gates.md /
 | `vpp/timeline.py` | 音訊時間軸與停頓標記 |
 | `vpp/parsing.py` | 從模型輸出取出 JSON，失敗即拋錯 |
 | `vpp/keyframes.py` | 影格 ID 索引與關鍵幀校驗 |
-| `vpp/media.py` | ffprobe 來源資訊、逐時間碼抽幀、原解析度 PNG、音軌抽取 |
+| `vpp/media.py` | ffprobe 來源資訊、逐時間碼抽幀、原解析度 PNG、音軌抽取、場景偵測 |
 | `vpp/store.py` | 原子寫檔、以指紋為鍵的執行目錄 |
 | `vpp/golden.py` | golden set 清單與標註的格式校驗 |
+| `vpp/humanreview.py` | 人工覆核檔的讀寫與統計 |
 | `vpp/scoring.py` | 剪接點與 beat 的配對評分、兩次執行比較 |
 | `vpp/sheet.py` | 帶影格 ID 與時間碼的 HTML 縮圖總表 |
 | `vpp/llm.py` | OpenAI 相容呼叫、傳輸層重試、結果狀態判定 |

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -146,3 +147,22 @@ def extract_wav(video: Path, out: Path) -> Path:
         "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(out),
     ])
     return out
+
+
+def detect_cuts(video: Path, threshold: float, min_gap: float = 0.5) -> list[float]:
+    """Timestamps of the first frame after each hard cut, from ffmpeg's scene-change score.
+
+    Deterministic for a given file, threshold and ffmpeg build. Dissolves and fades
+    change gradually and are generally not detected.
+    """
+    out = _run([
+        find_tool("ffmpeg"), "-v", "error", "-i", str(video), "-an",
+        "-vf", f"scale=320:-2,select='gt(scene,{threshold})',metadata=print:file=-",
+        "-f", "null", "-",
+    ]).stdout
+    cuts: list[float] = []
+    for match in re.finditer(rb"pts_time:([0-9.]+)", out):
+        ts = round(float(match.group(1)), 3)
+        if ts > 0 and (not cuts or ts - cuts[-1] >= min_gap):
+            cuts.append(ts)
+    return cuts
