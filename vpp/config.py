@@ -13,7 +13,7 @@ PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 
 # Fields that do not change what the model is asked or what it sees.
 # The card stage is keyed separately, so changing it never invalidates observations.
-_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True}
+_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True, "beats": True}
 
 
 class _Strict(BaseModel):
@@ -81,6 +81,16 @@ class ReviewConfig(_Strict):
     frames: bool = False
 
 
+class BeatsConfig(_Strict):
+    # "window": one beat per observation window, as the model reported them.
+    # "phase": consecutive window beats of a shot whose descriptions stay alike are merged into one beat.
+    unit: Literal["window", "phase"] = "window"
+    # Two neighbouring descriptions belong to the same phase when they share at least this much text (0 to 1).
+    similarity: float = Field(0.5, ge=0, le=1)
+    # A merged phase may not run longer than this; a longer stretch of the same action is split.
+    max_seconds: float = Field(15.0, gt=0)
+
+
 class PipelineConfig(_Strict):
     llm: LLMConfig
     prompt_mode: PromptMode
@@ -88,6 +98,7 @@ class PipelineConfig(_Strict):
     audio: AudioConfig = AudioConfig()
     cards: CardsConfig = CardsConfig()
     review: ReviewConfig = ReviewConfig()
+    beats: BeatsConfig = BeatsConfig()
 
 
 def load_config(path: str | Path) -> PipelineConfig:

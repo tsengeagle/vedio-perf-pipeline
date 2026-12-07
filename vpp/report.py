@@ -6,6 +6,21 @@ def _cell(text: str) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
+def _statuses(counts: dict) -> str:
+    return ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "無"
+
+
+def _ranges(numbers: list[int]) -> str:
+    """[3, 4, 5, 9] -> "3–5, 9"."""
+    parts, start = [], None
+    for i, n in enumerate(numbers):
+        start = n if start is None else start
+        if i + 1 == len(numbers) or numbers[i + 1] != n + 1:
+            parts.append(str(n) if start == n else f"{start}–{n}")
+            start = None
+    return ", ".join(parts)
+
+
 def render(source: dict, health: dict, observation: dict, windows: list[dict]) -> str:
     out = [f"# 影像表演觀察報告：{source['file']}", ""]
     out += ["## 來源", "", "| 項目 | 值 |", "|---|---|"]
@@ -28,6 +43,9 @@ def render(source: dict, health: dict, observation: dict, windows: list[dict]) -
         f"| 成功分析覆蓋率 | {health['coverage_ok']:.1%} |",
         f"| 精讀 / 粗讀秒數 | {health['fine_seconds']:.1f}s / {health['coarse_seconds']:.1f}s |",
         f"| 被拒絕的引用 | {health['rejected_references']} |",
+        *([f"| Beat 單位 | 動作階段：{health['window_beats']} 筆逐段記錄合併為 {health['beats']} 個 beat"
+           f"（改寫描述 {_statuses(health['phase_rewrites_by_status'])}） |"]
+          if health.get("beat_unit") == "phase" else []),
         f"| 關鍵幀 | {health['keyframes_written']} 張已擷取，{health['keyframes_failed']} 張擷取失敗 |",
         "",
     ]
@@ -49,10 +67,16 @@ def render(source: dict, health: dict, observation: dict, windows: list[dict]) -
             f"### Shot {beat['shot']:02d} / Beat {i:03d}：{beat['start']:.2f}s – {beat['end']:.2f}s",
             "",
             f"- 主動者：{beat['initiator'] or 'unknown'}　標籤：{tags}",
-            "",
-            beat["desc"],
-            "",
         ]
+        if beat.get("sources"):
+            out.append(f"- 合併自逐段記錄：{_ranges(beat['sources'])}")
+        if beat.get("mood"):
+            out.append(f"- 氣氛（模型判斷，非觀察）：{beat['mood']}")
+        out += ["", beat["desc"], ""]
+        if beat.get("dialogue"):
+            out += ["對話（語音轉錄）："]
+            out += [f"- [{d['start']:.2f}s–{d['end']:.2f}s] {d['text']}" for d in beat["dialogue"]]
+            out.append("")
         for kf in beat["keyframes"]:
             label = f"{kf['frame']} @ {kf['time']:.2f}s" + (f"（{kf['role']}）" if kf["role"] else "")
             if kf.get("file"):

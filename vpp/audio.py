@@ -10,6 +10,23 @@ class AudioUnavailable(RuntimeError):
     pass
 
 
+def load_pcm(wav: Path):
+    """Samples of a 16 kHz mono 16-bit WAV as float32 in [-1, 1].
+
+    Handing faster-whisper the samples keeps its own decoder (PyAV) out of the picture;
+    releases of the two have disagreed about the decoder's arguments.
+    """
+    import wave
+
+    import numpy as np
+
+    with wave.open(str(wav), "rb") as handle:
+        if (handle.getframerate(), handle.getnchannels(), handle.getsampwidth()) != (16000, 1, 2):
+            raise AudioUnavailable(f"{wav} is not 16 kHz mono 16-bit PCM")
+        data = handle.readframes(handle.getnframes())
+    return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
+
+
 def transcribe(wav: Path, cfg: AudioConfig) -> list[tuple[float, float, str]]:
     try:
         from faster_whisper import WhisperModel
@@ -20,7 +37,7 @@ def transcribe(wav: Path, cfg: AudioConfig) -> list[tuple[float, float, str]]:
         ) from exc
     model = WhisperModel(cfg.model_size, device=cfg.device, compute_type=cfg.compute_type)
     segments, _ = model.transcribe(
-        str(wav),
+        load_pcm(wav),
         language=cfg.language or None,
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 500},
