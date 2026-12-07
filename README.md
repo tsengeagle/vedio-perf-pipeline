@@ -16,14 +16,14 @@
 
 ## 現況
 
-觀察階段與生成卡階段已可執行：取樣、呼叫 VLM、依影格 ID 擷取原片關鍵幀、輸出報告與可評分的 JSON，再把每個 beat 轉成可獨立使用的英文 Video Prompt。
+全部階段已可執行：觀察（取樣、呼叫 VLM、依影格 ID 擷取原片關鍵幀）、生成卡、完整表演短文、一致性審查，以及 G1–G7 Gate 總表。
 
 | 狀態 | 項目 |
 |---|---|
-| 已用假的 OpenAI 相容伺服器做整合測試 | 切分、續跑、重試、BLOCKED / TRUNCATED / INVALID / FAILED 標記、兩階段取樣、評分、生成卡 |
+| 已用假的 OpenAI 相容伺服器做整合測試 | 切分、續跑、重試、BLOCKED / TRUNCATED / INVALID / FAILED 標記、兩階段取樣、評分、生成卡、短文、審查、Gate 總表 |
 | 尚未用真實模型驗證 | 任何 VLM 的實際輸出品質、`response_format` 在 Ollama / LM Studio 上的相容性 |
 | 尚未執行過 | `vpp/audio.py`（faster-whisper）；測試以注入的假轉錄器代替 |
-| 尚未實作 | 完整表演短文、G1–G7 Gate 總表、確定性場景偵測、人工覆核檔 |
+| 尚未實作 | 確定性場景偵測、人工覆核檔 |
 
 ## 使用
 
@@ -74,6 +74,34 @@ vpp run /path/to/clip.mp4 --config config.yaml --cards       # 觀察全部成�
 
 生成卡階段只讀文字，不看影格；它有自己的檢查點，換生成卡用的模型不會讓觀察結果重跑。
 
+## 短文、審查與 Gate
+
+```bash
+vpp run /path/to/clip.mp4 --config config.yaml --full   # 全部階段；結束碼 0 代表 DoD 達成
+vpp narrative <執行目錄> --config config.yaml            # 完整表演短文 -> narrative.md
+vpp review <執行目錄> --config config.yaml               # 一致性審查 -> review.json
+vpp gates <執行目錄>                                     # 重算 gates.md / gates.json
+```
+
+每個指令結束時都會重算 Gate 總表。Gate 只讀執行目錄裡的檔案，判定依據如下：
+
+| Gate | 判定依據 | 性質 |
+|---|---|---|
+| G1 Source Integrity | 來源檔名、雜湊、片長、解析度、取樣方式、音訊狀態、覆蓋率皆已記錄 | 規則 |
+| G2 Performance Coverage | 所有區間分析成功且有 beat；有拒答區間為 BLOCKED，其他失敗為 FAIL | 規則（只看覆蓋率） |
+| G3 Evidence Integrity | 每個 beat 至少一張關鍵幀，檔案存在且為 PNG | 規則 |
+| G4 Spatial Consistency | 主動者都在角色清單內；加上模型審查未指出空間矛盾 | 規則＋模型審查 |
+| G5 Temporal Consistency | beat 依序、不跨剪接點、關鍵幀順序與範圍正確；加上模型審查未指出時間矛盾 | 規則＋模型審查 |
+| G6 Prompt Independence | 每個 beat 都有卡，卡與目前觀察一致，11 區塊皆為英文且未引用其他卡 | 規則 |
+| G7 Verification Readiness | 每張卡三到五項驗收條件，皆有時間範圍，至少一項對應原片證據幀 | 規則 |
+
+- 沒執行的階段一律 BLOCKED，不會被當成通過。
+- G4、G5 的 PASS 表示規則檢查通過且模型審查未指出矛盾；這是模型判斷，不是人工確認，總表裡會寫明。
+- 觀察內容改變後，舊的審查、短文與卡會被判定為過期。
+- DoD：G1–G7 全部 PASS，且報告、關鍵幀、短文、生成卡齊全。生成影片的驗收狀態另計，固定為「待驗證」。
+
+短文、審查與生成卡共用 `cards.llm` 指定的文字模型（未設定時用 `llm`）。
+
 後端若回 HTTP 400 表示不支援結構化輸出，請在設定加上 `llm.response_format: "none"`。
 
 | 模組 | 職責 |
@@ -94,9 +122,11 @@ vpp run /path/to/clip.mp4 --config config.yaml --cards       # 觀察全部成�
 | `vpp/pipeline.py` | 主流程與檢查點 |
 | `vpp/report.py` | 報告輸出 |
 | `vpp/cards.py` | 生成卡階段：格式校驗、Prompt 組裝、索引 |
+| `vpp/textstages.py` | 完整表演短文、一致性審查 |
+| `vpp/gates.py` | G1–G7 判定與 DoD |
 | `vpp/audio.py` | faster-whisper 轉錄 |
 | `vpp/prompts/` | 觀察與粗掃提示詞、兩種模式的差異段落 |
-| `vpp/cli.py` | `vpp run`、`cards`、`doctor`、`probe`、`sheet`、`golden check`、`eval score`、`eval compare` |
+| `vpp/cli.py` | `vpp run`、`cards`、`narrative`、`review`、`gates`、`doctor`、`probe`、`sheet`、`golden check`、`eval score`、`eval compare` |
 
 Golden set 的提供方式與指標定義見 `golden/README.md`。
 

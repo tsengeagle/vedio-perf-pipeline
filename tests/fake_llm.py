@@ -41,6 +41,10 @@ def good_card(evidence="F0001", **over):
 
 
 def default_behaviour(req):
+    if req["kind"] == "narrative":
+        return reply("A 站在畫面左側，先轉頭看向 B；B 隨後抬眼回望。")
+    if req["kind"] == "review":
+        return reply(json.dumps({"spatial_issues": [], "temporal_issues": []}))
     if req["kind"] == "cards":
         evidence = re.search(r"- (F\d{4})", req["user_text"]).group(1)
         return reply(json.dumps(good_card(evidence)))
@@ -78,7 +82,9 @@ class FakeLLM:
                 parts = body["messages"][1]["content"]
                 texts = [p["text"] for p in parts if p["type"] == "text"]
                 req = {
-                    "kind": "cards" if "character_definition" in system else "pass1" if "intervals" in system else "observe",
+                    "kind": next((kind for kind, mark in [
+                        ("cards", "character_definition"), ("review", "spatial_issues"),
+                        ("pass1", "intervals"), ("narrative", "表演短文")] if mark in system), "observe"),
                     "system": system,
                     "user_text": texts[0],
                     "frame_ids": [m.group(1) for t in texts[1:] for m in [LABEL.search(t)] if m],

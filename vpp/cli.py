@@ -11,7 +11,7 @@ import urllib.request
 
 from pathlib import Path
 
-from . import audio, cards, golden, media, pipeline, scoring, store
+from . import audio, cards, gates, golden, media, pipeline, scoring, store, textstages
 from .config import load_config
 from .sheet import build_sheet
 
@@ -135,6 +135,14 @@ def eval_compare(before: str, after: str) -> int:
     return 0
 
 
+def _gates(run_dir: Path) -> dict:
+    result = gates.write(run_dir)
+    for gate in result["gates"]:
+        print(f"[{gate['status']}] {gate['id']} {gate['name']}: {gate['reason']}")
+    print(f"DoD: {'met' if result['dod'] else 'not met'} ({run_dir / 'gates.md'})")
+    return result
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vpp")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -145,9 +153,16 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--config", default="config.yaml")
     r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
     r.add_argument("--cards", action="store_true", help="also generate cards when every window succeeded")
-    c = sub.add_parser("cards", help="generate one video prompt card per beat of a finished run")
-    c.add_argument("run_dir")
-    c.add_argument("--config", default="config.yaml")
+    r.add_argument("--full", action="store_true", help="cards, narrative and review too; exit 0 only if the DoD is met")
+    for name, text in (
+        ("cards", "generate one video prompt card per beat of a finished run"),
+        ("narrative", "write the performance narrative of a finished run"),
+        ("review", "model review for spatial/temporal contradictions (feeds G4 and G5)"),
+    ):
+        c = sub.add_parser(name, help=text)
+        c.add_argument("run_dir")
+        c.add_argument("--config", default="config.yaml")
+    sub.add_parser("gates", help="recompute the G1-G7 summary of a run").add_argument("run_dir")
     p = sub.add_parser("probe", help="print source video metadata")
     p.add_argument("video")
     s = sub.add_parser("sheet", help="HTML contact sheet with frame IDs and timestamps")
@@ -176,14 +191,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "run":
             cfg = load_config(args.config)
             run_dir, health = pipeline.run(Path(args.video), cfg, args.out)
-            # 0: everything succeeded; 2: finished with gaps (see report), rerun to retry them.
-            if not health["complete"]:
-                return 2
-            if args.cards:
-                return 0 if cards.generate(run_dir, cfg)["complete"] else 2
-            return 0
-        if args.cmd == "cards":
-            return 0 if cards.generate(Path(args.run_dir), load_config(args.config))["complete"] else 2
+            # 0: everything asked for succeeded; 2: finished with gaps (see report and gates), rerun to retry.
+            ok = health["complete"]
+            if ok and (args.cards or args.full):
+                ok = cards.generate(run_dir, cfg)["complete"]
+            if health["complete"] and args.full:
+                ok = textstages.narrative(run_dir, cfg)["status"] == "OK" and ok
+                ok = textstages.review(run_dir, cfg)["status"] == "OK" and ok
+            result = _gates(run_dir)
+            return 0 if (result["dod"] if args.full else ok) else 2
+        if args.cmd in ("cards", "narrative", "review", "gates"):
+            run_dir = Path(args.run_dir)
+            if args.cmd == "gates":
+                return 0 if _gates(run_dir)["dod"] else 2
+            cfg = load_config(args.config)
+            if args.cmd == "cards":
+                ok = cards.generate(run_dir, cfg)["complete"]
+            elif args.cmd == "narrative":
+                ok = textstages.narrative(run_dir, cfg)["status"] == "OK"
+            else:
+                ok = textstages.review(run_dir, cfg)["status"] == "OK"
+            _gates(run_dir)
+            return 0 if ok else 2
         if args.cmd == "probe":
             print(json.dumps(dataclasses.asdict(media.probe(args.video)), indent=2))
             return 0
