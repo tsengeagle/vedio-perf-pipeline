@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 workspace/
+config.yaml
+*_output/
+*_sheet/
