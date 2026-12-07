@@ -31,6 +31,7 @@ SECTIONS = [
     ("final_state", "Final State"),
 ]
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+_FRAME_ID = re.compile(r"F\d+")
 _CROSS_REF = re.compile(
     r"previous (shot|card|clip|scene)|same as (the )?(previous|above|last)|as (described )?above|see above|同上",
     re.IGNORECASE,
@@ -92,6 +93,32 @@ class Card(_Lenient):
     acceptance: list[Acceptance] = Field(min_length=3, max_length=5)
     failure_modes: list[str] = Field(min_length=1)
     next_variable: str = Field(min_length=1)
+
+
+class CardAnswer(Card):
+    """What the model must answer. Stricter than Card so that an answer G7 would fail is retried
+    instead of saved; stored cards are still checked against Card, after unknown frames are dropped."""
+
+    @model_validator(mode="after")
+    def _verifiable(self) -> "CardAnswer":
+        if any(not a.time_range for a in self.acceptance):
+            raise ValueError("every acceptance item needs a time_range")
+        if not any(_FRAME_ID.search(a.evidence.upper()) for a in self.acceptance):
+            raise ValueError("at least one acceptance item needs an evidence frame ID")
+        return self
+
+
+def known_evidence(text: str, known: set[str]) -> tuple[str, int]:
+    """Keep the frame IDs the beat really has. Returns (kept IDs, number of references dropped).
+
+    Models sometimes list several IDs in one field ("F0074, F0080"); each is checked on its own.
+    Text without any frame ID counts as one dropped reference.
+    """
+    ids = list(dict.fromkeys(_FRAME_ID.findall(text.upper())))
+    if not ids:
+        return "", 1 if text.strip() else 0
+    kept = [i for i in ids if i in known]
+    return ", ".join(kept), len(ids) - len(kept)
 
 
 def prompt_text(prompt: dict) -> str:
@@ -243,7 +270,7 @@ def generate(
         record = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else None
         if record is None or record["key"] != key or record["status"] != llm.OK:
             log(f"[cards] {n}/{len(beats)} {beat['start']:.1f}s-{beat['end']:.1f}s")
-            answer = ask_json(model_cfg, system, text, [], Card, backoff)
+            answer = ask_json(model_cfg, system, text, [], CardAnswer, backoff)
             calls += answer["attempts"]
             record = {
                 "id": card_id, "key": key, "status": answer["status"], "detail": answer["detail"],
@@ -253,10 +280,8 @@ def generate(
                 card = answer["value"].model_dump()
                 known = {k["frame"] for k in beat["keyframes"]}
                 for item in card["acceptance"]:
-                    item["evidence"] = item["evidence"].upper()
-                    if item["evidence"] and item["evidence"] not in known:
-                        item["evidence"] = ""
-                        record["dropped_evidence"] += 1
+                    item["evidence"], lost = known_evidence(item["evidence"], known)
+                    record["dropped_evidence"] += lost
                 record.update(card)
                 record.update({
                     "source_file": source["file"], "source_start": beat["start"], "source_end": beat["end"],
