@@ -83,13 +83,30 @@ def probe(video: Path) -> VideoInfo:
     )
 
 
-def _grab(video: Path, ts: float, out: Path, extra: list[str]) -> bool:
+# A seek this close to the end may land after the last decodable frame.
+_TAIL_SECONDS = 1.0
+
+
+def _grab(video: Path, ts: float, out: Path, extra: list[str], duration: float) -> bool:
+    """Write the frame at `ts`. False means the video has no frame there.
+
+    Seeking past the last frame is reported differently across ffmpeg
+    versions (exit 0 with no file, or a non-zero exit), so a failure in the
+    tail of the file is treated as "no frame"; anywhere else it is an error.
+    """
     out.unlink(missing_ok=True)
-    _run([
-        find_tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{ts:.3f}", "-i", str(video),
-        "-frames:v", "1", *extra, str(out),
-    ])
-    # ffmpeg exits 0 and writes nothing when seeking past the end.
+    if ts < 0 or ts >= duration:
+        return False
+    try:
+        _run([
+            find_tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{ts:.3f}", "-i", str(video),
+            "-frames:v", "1", *extra, str(out),
+        ])
+    except MediaError:
+        out.unlink(missing_ok=True)
+        if ts >= duration - _TAIL_SECONDS:
+            return False
+        raise
     return out.is_file() and out.stat().st_size > 0
 
 
@@ -103,10 +120,11 @@ def extract_frames(video: Path, out_dir: Path, frames: dict[str, float], max_wid
     for stale in out_dir.glob("*.jpg"):
         stale.unlink()
     scale = ["-vf", f"scale='min({max_width},iw)':-2", "-q:v", "3"]
+    duration = probe(video).duration
     result: dict[str, Path] = {}
     for fid, ts in frames.items():
         path = out_dir / f"{fid}.jpg"
-        if _grab(Path(video), ts, path, scale):
+        if _grab(Path(video), ts, path, scale, duration):
             result[fid] = path
     return result
 
@@ -114,8 +132,7 @@ def extract_frames(video: Path, out_dir: Path, frames: dict[str, float], max_wid
 def extract_png(video: Path, ts: float, out: Path) -> Path:
     """Full-resolution evidence frame. Raises if nothing was written."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    if not _grab(Path(video), ts, out, []):
-        out.unlink(missing_ok=True)
+    if not _grab(Path(video), ts, out, [], probe(video).duration):
         raise MediaError(f"no frame at {ts:.3f}s in {video}")
     return out
 

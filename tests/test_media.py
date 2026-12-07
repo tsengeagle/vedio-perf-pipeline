@@ -65,8 +65,21 @@ def test_extract_frames_one_file_per_timestamp_and_clears_stale(clip, tmp_path):
 
 
 def test_extract_frames_drops_timestamps_past_the_end(clip, tmp_path):
-    frames = media.extract_frames(clip, tmp_path / "f", {"F0001": 1.0, "F0002": 99.0}, max_width=160)
+    frames = media.extract_frames(clip, tmp_path / "f", {"F0001": 1.0, "F0002": 99.0, "F0003": -1.0}, max_width=160)
     assert list(frames) == ["F0001"]
+
+
+def test_extract_frames_just_before_the_end_never_raises(clip, tmp_path):
+    # Whether a frame exists at 2.97s depends on the ffmpeg version; it must not crash.
+    frames = media.extract_frames(clip, tmp_path / "f", {"F0001": 2.97}, max_width=160)
+    assert list(frames) in ([], ["F0001"])
+
+
+def test_extract_frames_real_failure_still_raises(tmp_path):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video")
+    with pytest.raises(media.MediaError):
+        media.extract_frames(bad, tmp_path / "f", {"F0001": 0.0}, max_width=160)
 
 
 def test_extract_png_is_full_resolution(clip, tmp_path):
