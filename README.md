@@ -1,1 +1,193 @@
 # vedio-perf-pipeline
+
+把參考短片拆解成可追溯的表演觀察、原片關鍵幀、表演短文，以及可獨立使用的 AI 影片生成 Prompt 卡。命令列工具名稱為 `vpp`，在 Windows、macOS、Linux 原生執行。
+
+- 交接與設計說明：[`docs/HANDOVER.md`](docs/HANDOVER.md)
+- Golden set 與評測：[`golden/README.md`](golden/README.md)
+- 原始需求：[`dual-mode-prompt.md`](dual-mode-prompt.md)（`規劃.md`、`討論.md` 為早期草稿，僅供追溯）
+
+## 驗證狀態
+
+| 項目 | 狀態 |
+|---|---|
+| 單元與整合測試（140 個） | 三個平台的 CI 通過 |
+| ffmpeg 抽幀、關鍵幀、場景偵測、靜音偵測 | 以真實 ffmpeg 對合成影片測試 |
+| 模型相關流程 | 只對假的 OpenAI 相容伺服器測試 |
+| 真實 VLM 的輸出品質與 JSON 穩定度 | 未驗證 |
+| Ollama、LM Studio 對結構化輸出的相容性 | 未驗證 |
+| faster-whisper 轉錄（`vpp/audio.py`） | 從未實際執行 |
+
+## 安裝
+
+需要 Python 3.11 以上，以及 PATH 上的 `ffmpeg` 與 `ffprobe`。
+
+| 平台 | 安裝 ffmpeg |
+|---|---|
+| Windows | `winget install Gyan.FFmpeg` |
+| macOS | `brew install ffmpeg` |
+| Linux | 以套件管理器安裝 `ffmpeg` |
+
+```bash
+pip install -e ".[dev,audio]"
+cp config.example.yaml config.yaml     # config.yaml 已列入 .gitignore
+vpp doctor --config config.yaml
+```
+
+`vpp doctor` 逐項回報 PASS 或 FAIL，全部通過再往下。VLM 後端（Ollama 或 LM Studio）要先在本機啟動並載入模型。
+
+其中「model test」會送一張左紅右藍的測試圖給模型，確認它看得到圖、且後端接受設定的 `response_format`；不接受時會直接提示該改成 `"none"`。不想送出請求可加 `--skip-model-test`。
+
+### Windows（PowerShell）逐步
+
+```powershell
+winget install Python.Python.3.12
+winget install Gyan.FFmpeg
+winget install Ollama.Ollama
+# 重新開啟 PowerShell 讓 PATH 生效
+ollama pull qwen2.5vl:7b
+
+git clone https://github.com/tsengeagle/vedio-perf-pipeline.git
+cd vedio-perf-pipeline
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev,audio]"
+Copy-Item config.example.yaml config.yaml
+vpp doctor --config config.yaml
+vpp run C:\path\to\clip.mp4 --config config.yaml --full
+```
+
+- `Activate.ps1` 被執行原則擋下時，先執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
+- 音訊轉錄預設用 CPU（`audio.device: cpu`），不需要另外安裝 CUDA 函式庫。
+
+## 快速開始
+
+```bash
+vpp run /path/to/clip.mp4 --config config.yaml --full
+```
+
+輸出在影片旁的 `<影片名>_output/run-<指紋>/`。先看 `gates.md`，再看 `report.md`。
+
+第一次請用 30 秒內的短片。常見狀況：
+
+| 現象 | 處理 |
+|---|---|
+| 區間全部 FAILED，原因含 HTTP 400 | 後端不接受結構化輸出，設定 `llm.response_format: "none"` |
+| `health.json` 的 `windows_split` 偏高，或 INVALID 偏多 | 調低 `llm.max_frames_per_call`（例如 8），或調高 `llm.max_tokens` |
+| 剪接點誤判多 / 漏判多 | 調高 / 調低 `sampling.scene_threshold` |
+| 找不到 faster-whisper | `pip install -e ".[audio]"`，或設定 `audio.enabled: false` |
+
+## 指令
+
+| 指令 | 用途 |
+|---|---|
+| `vpp doctor --config C [--skip-model-test]` | 檢查 Python、ffmpeg、設定檔、後端與模型（含一次實際的看圖測試）、faster-whisper |
+| `vpp probe VIDEO` | 顯示片長、解析度、FPS、編碼、有無音軌 |
+| `vpp run VIDEO或資料夾 --config C [--out DIR] [--cards] [--full] [--clean]` | 觀察階段；`--cards` 加生成卡；`--full` 再加短文與審查；`--clean` 結束後刪除中間檔。給資料夾時逐支處理其中的影片，各自獨立交付 |
+| `vpp cards RUN --config C` | 每個 beat 產生一張生成卡 |
+| `vpp narrative RUN --config C` | 完整表演短文 |
+| `vpp review RUN --config C` | 空間與時間一致性的模型審查（供 G4、G5） |
+| `vpp gates RUN` | 重算 G1–G7 總表 |
+| `vpp clean RUN` | 刪除可重新產生的中間檔（縮圖、`audio.wav`）；檢查點、證據幀與報告保留，仍可續跑 |
+| `vpp sheet VIDEO [--fps 2]` | 帶影格 ID 與時間碼的 HTML 縮圖總表（標註用） |
+| `vpp golden check [DIR]` | 檢查 golden set 清單、標註與覆核檔 |
+| `vpp eval score --golden G --pred P --out DIR [--reviews R]` | 對照標註評分 |
+| `vpp eval batch [DIR] --config C --out DIR` | 對 golden set 中本機有的影片逐支執行、評分並彙總 |
+| `vpp eval compare A.json B.json` | 比較兩次評分（單支的 `metrics.json` 或批次的 `summary.json`） |
+
+結束碼：
+
+| 碼 | 意義 |
+|---|---|
+| 0 | 要求的階段全部成功；`run --full` 與 `gates` 則代表 DoD 達成 |
+| 1 | 執行錯誤（找不到檔案、設定無效、缺少工具） |
+| 2 | 執行完成但有缺口；看 `gates.md` 與 `report.md`，重跑同一指令只會重試未完成的部分 |
+
+## 設定
+
+完整範例見 `config.example.yaml`。打錯欄位名或數值不合理時會直接報錯。
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `llm.api_base` | 必填 | OpenAI 相容端點；Ollama 為 `http://localhost:11434/v1`，LM Studio 為 `http://localhost:1234/v1` |
+| `llm.model` | 必填 | 視覺模型名稱 |
+| `llm.api_key` | `local-no-key-needed` | 雲端端點才需要 |
+| `llm.max_frames_per_call` | 16 | 每次呼叫最多幾張影格 |
+| `llm.max_tokens` | 4096 | 單次輸出上限 |
+| `llm.temperature` | 0.2 | |
+| `llm.timeout` | 300 | 秒 |
+| `llm.max_retries` | 2 | 連線錯誤與無法解析的回覆各自最多重試幾次 |
+| `llm.response_format` | `json_schema` | 可設 `json_object` 或 `none` |
+| `prompt_mode` | 必填 | `MODE_CLOUD_SFW` 或 `MODE_LOCAL_RAW`；流程相同，只差提示詞 |
+| `sampling.strategy` | `two_pass` | `two_pass`：粗掃定位後精讀，其餘粗讀；`fixed`：全片精讀 |
+| `sampling.coarse_fps` / `fine_fps` | 0.5 / 2.0 | 粗讀與精讀的取樣率 |
+| `sampling.chunk_seconds` | 25 | 單一區段最長秒數 |
+| `sampling.overlap_seconds` | 2 | 相鄰呼叫的重疊 |
+| `sampling.vlm_image_max_width` | 768 | 送給模型的縮圖寬度；證據幀仍為原解析度 |
+| `sampling.scene_detection` | `true` | 以 ffmpeg 偵測剪接點；`false` 改用模型回報 |
+| `sampling.scene_threshold` | 0.3 | 場景變化分數門檻 |
+| `audio.enabled` | `true` | 是否轉錄語音（需要 faster-whisper） |
+| `audio.sound_activity` | `true` | 是否以音量偵測「有聲音／靜音」時間軸（只需要 ffmpeg；只表示有無聲音，不代表內容） |
+| `audio.silence_db` / `min_silence_seconds` | -35 / 0.5 | 低於此音量、持續此秒數以上視為靜音 |
+| `audio.model_size` / `device` / `compute_type` | `large-v3-turbo` / `cpu` / `int8` | faster-whisper 參數 |
+| `audio.language` | 自動偵測 | 例如 `ja`、`zh`、`en` |
+| `audio.min_pause_seconds` | 1.0 | 超過此長度的無語音標為停頓 |
+| `cards.llm` | 沿用 `llm` | 生成卡、短文、審查用的文字模型，欄位同 `llm` |
+
+改動模式、模型、取樣、音訊設定、提示詞或來源影片，會產生新的執行目錄。改 `cards.llm` 不會讓觀察重跑。
+
+## 輸出
+
+| 檔案 | 內容 |
+|---|---|
+| `gates.md` / `gates.json` | G1–G7 判定、交付項目、DoD |
+| `report.md` | 來源資訊、執行狀態、未完成區間、每個 beat 的描述與原片關鍵幀 |
+| `observation.json` | 角色、場景、剪接點、beat（秒）；可直接交給 `vpp eval score --pred` |
+| `health.json` | 區間狀態統計、成功覆蓋率、重試次數、被拒絕的引用數、耗時與 token |
+| `keyframes/*.png` | 原解析度證據幀，檔名含影格 ID 與時間碼 |
+| `narrative.md` | 完整表演短文 |
+| `cards/index.md` | 卡片清單、未產出的卡、建議最先測試的卡 |
+| `cards/card_NNN.md` | 來源、必須保留與允許變更、生成設計項目、英文 Prompt、驗收條件、證據幀 |
+| `cards/card_NNN.prompt.txt` | 只有英文 Prompt，可直接貼入影片模型或交給腳本 |
+| `source.json`、`shots.json`、`plan.json`、`audio_timeline.json`、`sound_activity.json`、`review.json` | 各階段的中間結果 |
+| `windows/wNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
+
+## 狀態
+
+每次模型呼叫的結果：
+
+| 狀態 | 意義 | 處理 |
+|---|---|---|
+| OK | 回覆通過解析與校驗 | |
+| BLOCKED | 後端回報拒答或內容過濾 | 只記錄，不改寫重送 |
+| TRUNCATED | 輸出達到 `max_tokens` | 觀察階段會自動把該區間切成兩半重試（最多切兩層，少於 4 張影格不切）；仍失敗才標此狀態，此時調高 `max_tokens` 或調低 `max_frames_per_call` |
+| INVALID | 重試後仍無法解析成約定格式 | 檢查點內保留原始回覆 |
+| FAILED | 連線或 HTTP 錯誤 | 訊息含後端回傳內容 |
+
+以文字寫出的拒答沒有機器可判讀的標記，會被歸為 INVALID。
+
+## Gate
+
+| Gate | 判定依據 | 性質 |
+|---|---|---|
+| G1 Source Integrity | 來源檔名、雜湊、片長、解析度、取樣方式、音訊狀態、覆蓋率皆已記錄 | 規則 |
+| G2 Performance Coverage | 所有區間分析成功且有 beat | 規則（只看覆蓋率） |
+| G3 Evidence Integrity | 每個 beat 至少一張關鍵幀，檔案存在且為 PNG | 規則 |
+| G4 Spatial Consistency | 主動者都在角色清單內，且模型審查未指出空間矛盾 | 規則＋模型審查 |
+| G5 Temporal Consistency | beat 依序、不跨剪接點、關鍵幀順序與範圍正確，且模型審查未指出時間矛盾 | 規則＋模型審查 |
+| G6 Prompt Independence | 每個 beat 都有卡，卡與目前觀察一致，11 區塊皆為英文且未引用其他卡 | 規則 |
+| G7 Verification Readiness | 每張卡三到五項驗收條件，皆有時間範圍，至少一項對應原片證據幀 | 規則 |
+
+- PASS：該項檢查已執行並通過。FAIL：檢查未通過。BLOCKED：無法判定（後端拒答，或該階段尚未執行）。
+- G4、G5 的 PASS 是模型判斷，不是人工確認。
+- 觀察內容改變後，舊的審查、短文與卡會被判為過期或不一致。
+- DoD：G1–G7 全部 PASS，且報告、關鍵幀、短文、生成卡齊全。
+- 生成影片本身的驗收不在本工具範圍內，狀態固定為「待驗證」。
+
+## 開發
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+CI（`.github/workflows/test.yml`）在 PR 與推送到 `main` 時於 Ubuntu、macOS、Windows 執行全部測試；沒有開 PR 的分支不會觸發。

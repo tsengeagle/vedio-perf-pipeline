@@ -1,0 +1,62 @@
+"""Human-readable run report."""
+from __future__ import annotations
+
+
+def _cell(text: str) -> str:
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def render(source: dict, health: dict, observation: dict, windows: list[dict]) -> str:
+    out = [f"# 影像表演觀察報告：{source['file']}", ""]
+    out += ["## 來源", "", "| 項目 | 值 |", "|---|---|"]
+    fps = source["fps"]
+    out += [
+        f"| 片長 | {source['duration']:.2f}s |",
+        f"| 解析度 | {source['width']}x{source['height']} |",
+        f"| FPS | {'unknown' if fps is None else format(fps, '.3f')} |",
+        f"| 讀取方式 | 抽樣畫格（精讀 {source['fine_fps']:g} FPS，粗讀 {source['coarse_fps']:g} FPS） |",
+        f"| 音訊狀態 | {source['audio_status']} |",
+        f"| 模式 | {source['prompt_mode']} |",
+        f"| 模型 | {source['model']} |",
+        f"| sha256 | `{source['sha256']}` |",
+        "",
+    ]
+    out += ["## 執行狀態", "", "| 項目 | 值 |", "|---|---|"]
+    statuses = ", ".join(f"{k} {v}" for k, v in sorted(health["windows_by_status"].items()))
+    out += [
+        f"| 區間 | {health['windows_total']}（{statuses}） |",
+        f"| 成功分析覆蓋率 | {health['coverage_ok']:.1%} |",
+        f"| 精讀 / 粗讀秒數 | {health['fine_seconds']:.1f}s / {health['coarse_seconds']:.1f}s |",
+        f"| 被拒絕的引用 | {health['rejected_references']} |",
+        f"| 關鍵幀 | {health['keyframes_written']} 張已擷取，{health['keyframes_failed']} 張擷取失敗 |",
+        "",
+    ]
+    bad = [w for w in windows if w["status"] != "OK"]
+    if bad:
+        out += ["## 未完成的區間", "", "| 區間 | 時間 | 狀態 | 原因 |", "|---|---|---|---|"]
+        out += [
+            f"| {w['n']} | {w['start']:.2f}s–{w['end']:.2f}s | {w['status']} | {_cell(w['detail'])[:200]} |"
+            for w in bad
+        ]
+        out.append("")
+    cuts = ", ".join(f"{c:.2f}s" for c in observation["shots"]) or "無"
+    out += [f"## 剪接點（來源：{observation['shots_source']}）", "", cuts, "", "## 表演節拍", ""]
+    if not observation["beats"]:
+        out.append("未記錄到節拍。")
+    for i, beat in enumerate(observation["beats"], 1):
+        tags = ", ".join(beat["tags"]) or "-"
+        out += [
+            f"### Shot {beat['shot']:02d} / Beat {i:03d}：{beat['start']:.2f}s – {beat['end']:.2f}s",
+            "",
+            f"- 主動者：{beat['initiator'] or 'unknown'}　標籤：{tags}",
+            "",
+            beat["desc"],
+            "",
+        ]
+        for kf in beat["keyframes"]:
+            label = f"{kf['frame']} @ {kf['time']:.2f}s" + (f"（{kf['role']}）" if kf["role"] else "")
+            if kf.get("file"):
+                out += [f"**{label}** {kf['desc']}", "", f"![{kf['frame']}]({kf['file']})", ""]
+            else:
+                out += [f"**{label}** 關鍵幀未交付（擷取失敗）", ""]
+    return "\n".join(out) + "\n"

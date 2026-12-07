@@ -1,0 +1,411 @@
+"""Command line entry point: `vpp doctor`, `vpp probe`."""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import importlib.util
+import json
+import sys
+import urllib.error
+import urllib.request
+
+import os
+import tempfile
+from pathlib import Path
+
+from . import audio, cards, gates, golden, humanreview, llm, media, pipeline, scoring, store, textstages
+from .config import load_config
+from .parsing import ParseError, extract_json
+from .sheet import build_sheet
+
+
+def _utf8_console() -> None:
+    # Windows consoles default to a legacy code page (cp950 on zh-TW).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _check_backend(api_base: str, api_key: str, model: str) -> tuple[bool, str]:
+    req = urllib.request.Request(
+        api_base.rstrip("/") + "/models", headers={"Authorization": f"Bearer {api_key}"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            ids = [m.get("id") for m in json.load(resp).get("data", [])]
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return False, f"unreachable: {exc}"
+    if model not in ids:
+        return False, f"reachable, but model '{model}' is not listed"
+    return True, f"model '{model}' available"
+
+
+_PROBE_SYSTEM = (
+    "This is a vision test. Look at the image and answer with one JSON object only, "
+    'in the form {"left": "<colour of the left half>", "right": "<colour of the right half>"}.'
+)
+_PROBE_SCHEMA = {
+    "type": "object",
+    "properties": {"left": {"type": "string"}, "right": {"type": "string"}},
+    "required": ["left", "right"],
+}
+
+
+def _probe_once(cfg, image: Path) -> tuple[str, str]:
+    """Returns (outcome, detail); outcome is ok / rejected / blind / unreadable / failed."""
+    messages = llm.build_messages(_PROBE_SYSTEM, "Which colours do you see?", [("[test image]", image)])
+    result = llm.chat(cfg, messages, "probe", _PROBE_SCHEMA, backoff=1.0)
+    if result.status == llm.FAILED:
+        return ("rejected" if "HTTP 400" in result.detail else "failed"), result.detail
+    if result.status != llm.OK:
+        return "failed", f"{result.status}: {result.detail}"
+    try:
+        answer = extract_json(result.text)
+    except ParseError:
+        return "unreadable", result.text.strip()[:120]
+    seen = f"left={answer.get('left')!r}, right={answer.get('right')!r}"
+    correct = "red" in str(answer.get("left")).lower() and "blue" in str(answer.get("right")).lower()
+    return ("ok" if correct else "blind"), seen
+
+
+def _check_model(cfg) -> tuple[bool, str]:
+    """One real request: can the model see an image and answer in the requested format?"""
+    with tempfile.TemporaryDirectory() as tmp:
+        image = media.make_test_image(Path(tmp) / "probe.jpg")
+        outcome, detail = _probe_once(cfg, image)
+        fmt = cfg.response_format
+        if outcome == "ok":
+            return True, f"sees images and answers as JSON with response_format={fmt} ({detail})"
+        if fmt != "none" and outcome in ("rejected", "unreadable"):
+            retry, retry_detail = _probe_once(cfg.model_copy(update={"response_format": "none"}), image)
+            if retry == "ok":
+                return False, f'response_format={fmt} does not work here, but "none" does: set llm.response_format: "none"'
+            outcome, detail = retry, retry_detail
+    if outcome == "blind":
+        return False, f"answered {detail}, expected left=red, right=blue: the model may not support image input"
+    if outcome == "unreadable":
+        return False, f"did not answer with JSON: {detail}"
+    return False, detail
+
+
+def doctor(config_path: str, test_model: bool = True) -> int:
+    checks: list[tuple[str, bool, str]] = []
+    checks.append(("python >= 3.11", sys.version_info >= (3, 11), sys.version.split()[0]))
+    for tool in ("ffmpeg", "ffprobe"):
+        try:
+            checks.append((tool, True, media.find_tool(tool)))
+        except media.ToolNotFound as exc:
+            checks.append((tool, False, str(exc)))
+    try:
+        cfg = load_config(config_path)
+    except Exception as exc:  # report any config problem, do not crash
+        checks.append(("config", False, f"{type(exc).__name__}: {exc}"))
+        cfg = None
+    else:
+        checks.append(("config", True, config_path))
+    if cfg is not None:
+        ok, detail = _check_backend(cfg.llm.api_base, cfg.llm.api_key, cfg.llm.model)
+        checks.append(("llm backend", ok, detail))
+        tools_ok = all(passed for name, passed, _ in checks if name in ("ffmpeg", "ffprobe"))
+        if ok and tools_ok and test_model:
+            checks.append(("model test", *_check_model(cfg.llm)))
+        if cfg.cards.llm is not None:
+            text = cfg.cards.llm
+            checks.append(("cards backend", *_check_backend(text.api_base, text.api_key, text.model)))
+        if cfg.audio.enabled:
+            has = importlib.util.find_spec("faster_whisper") is not None
+            checks.append(("faster-whisper", has, "installed" if has else "pip install 'vpp[audio]'"))
+    for name, ok, detail in checks:
+        print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")
+    return 0 if all(ok for _, ok, _ in checks) else 1
+
+
+def golden_check(directory: str) -> int:
+    """Validate the manifest and every annotation; verify local videos when present."""
+    root = Path(directory)
+    failures = 0
+
+    def report(level: str, msg: str) -> None:
+        nonlocal failures
+        failures += level == "FAIL"
+        print(f"[{level}] {msg}")
+
+    try:
+        manifest = golden.load_manifest(root / "manifest.yaml")
+    except golden.GoldenError as exc:
+        report("FAIL", str(exc))
+        return 1
+    entries = {v.id: v for v in manifest.videos}
+    annotated = set()
+    for path in sorted(root.glob("*.yaml")):
+        if path.name == "manifest.yaml":
+            continue
+        try:
+            ann = golden.load_annotation(path)
+        except golden.GoldenError as exc:
+            report("FAIL", str(exc))
+            continue
+        annotated.add(ann.video)
+        entry = entries.get(ann.video)
+        if entry is None:
+            report("FAIL", f"{path.name}: video '{ann.video}' is not in manifest.yaml")
+            continue
+        local = Path(entry.path).expanduser() if entry.path else None
+        if local is None or not local.is_file():
+            report("WARN", f"{path.name}: annotation valid; video not available locally, times not checked")
+            continue
+        try:
+            problems = golden.check_against_duration(ann, media.probe(local).duration)
+        except media.MediaError as exc:
+            report("FAIL", f"{path.name}: {exc}")
+            continue
+        if entry.sha256 and store.sha256_file(local) != entry.sha256:
+            problems.append("sha256 does not match manifest")
+        if not entry.sha256:
+            report("WARN", f"{path.name}: no sha256 in manifest (sha256: {store.sha256_file(local)})")
+        for problem in problems:
+            report("FAIL", f"{path.name}: {problem}")
+        if not problems:
+            report("PASS", f"{path.name}: {len(ann.beats)} beats, {len(ann.shots)} cuts")
+    for path in sorted((root / "reviews").glob("*.yaml")):
+        try:
+            reviews = humanreview.load(path, path.stem)
+        except golden.GoldenError as exc:
+            report("FAIL", str(exc))
+            continue
+        pending = sum(e.verdict is None for e in reviews.entries)
+        report("PASS", f"reviews/{path.name}: {len(reviews.entries) - pending} reviewed, {pending} pending")
+    for missing in sorted(set(entries) - annotated):
+        report("WARN", f"manifest video '{missing}' has no annotation file")
+    return 1 if failures else 0
+
+
+def _relative(target: Path, start: Path) -> str:
+    try:
+        return Path(os.path.relpath(target.resolve(), start.resolve())).as_posix()
+    except ValueError:  # different drives on Windows
+        return target.resolve().as_posix()
+
+
+def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None) -> dict:
+    pred = json.loads(pred_path.read_text(encoding="utf-8"))
+    metrics = scoring.score(pred, ann.model_dump())
+    run_dir = pred_path.parent
+    health, source = run_dir / "health.json", run_dir / "source.json"
+    if health.is_file() and source.is_file():
+        metrics.update(scoring.health_metrics(
+            json.loads(health.read_text(encoding="utf-8")),
+            json.loads(source.read_text(encoding="utf-8"))["duration"],
+        ))
+    if reviews_path:
+        reviews = humanreview.load(reviews_path, ann.video)
+        metrics.update(humanreview.sync(reviews, metrics["pairs"], _relative(run_dir, reviews_path.parent)))
+        humanreview.save(reviews_path, reviews)
+    store.write_json(out / "metrics.json", metrics)
+    store.write_text(out / "eval_report.md", scoring.render_report(ann.video, metrics, _relative(run_dir, out)))
+    return metrics
+
+
+def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str | None) -> int:
+    ann = golden.load_annotation(Path(golden_path))
+    out = Path(out_dir)
+    metrics = _score_one(ann, Path(pred_path), out, Path(reviews_path) if reviews_path else None)
+    for metric in scoring.DIRECTION:
+        value = metrics.get(metric)
+        print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
+    if reviews_path:
+        print(f"descriptions: {metrics['description_reviewed']} reviewed, "
+              f"{metrics['description_pending']} pending in {reviews_path}")
+    print(f"written: {out / 'eval_report.md'}")
+    return 0
+
+
+def eval_batch(golden_dir: str, config_path: str, out_dir: str) -> int:
+    """Run and score every golden video that is available on this machine."""
+    root, out = Path(golden_dir), Path(out_dir)
+    cfg = load_config(config_path)
+    manifest = golden.load_manifest(root / "manifest.yaml")
+    rows, scored = [], []
+    for entry in manifest.videos:
+        row = {"video": entry.id, "status": "scored", "detail": ""}
+        rows.append(row)
+        ann_path = root / f"{entry.id}.yaml"
+        video = Path(entry.path).expanduser() if entry.path else None
+        if not ann_path.is_file():
+            row.update(status="skipped", detail="no annotation file")
+            continue
+        if video is None or not video.is_file():
+            row.update(status="skipped", detail="video not available locally")
+            continue
+        try:
+            ann = golden.load_annotation(ann_path)
+            if entry.sha256 and store.sha256_file(video) != entry.sha256:
+                raise ValueError("sha256 does not match manifest")
+            run_dir, health = pipeline.run(video, cfg, out / "runs" / entry.id)
+            metrics = _score_one(ann, run_dir / "observation.json", out / entry.id,
+                                 root / "reviews" / f"{entry.id}.yaml")
+        except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
+            row.update(status="error", detail=str(exc))
+            continue
+        row["detail"] = "" if health["complete"] else f"incomplete run: {health['windows_by_status']}"
+        row["metrics"] = {m: metrics.get(m) for m in scoring.DIRECTION}
+        row["report"] = f"{entry.id}/eval_report.md"
+        scored.append(row["metrics"])
+    summary = {
+        "model": cfg.llm.model, "prompt_mode": cfg.prompt_mode,
+        "videos": rows, "aggregate": scoring.aggregate(scored),
+    }
+    store.write_json(out / "summary.json", summary)
+    store.write_text(out / "summary.md", scoring.render_summary(summary))
+    for row in rows:
+        print(f"[{row['status']}] {row['video']} {row['detail']}".rstrip())
+    print(f"written: {out / 'summary.md'}")
+    return 0 if scored and all(r["status"] != "error" for r in rows) else 2
+
+
+def eval_compare(before: str, after: str) -> int:
+    a = json.loads(Path(before).read_text(encoding="utf-8"))
+    b = json.loads(Path(after).read_text(encoding="utf-8"))
+    print(scoring.render_compare(scoring.compare(a, b)), end="")
+    return 0
+
+
+def _gates(run_dir: Path) -> dict:
+    result = gates.write(run_dir)
+    for gate in result["gates"]:
+        print(f"[{gate['status']}] {gate['id']} {gate['name']}: {gate['reason']}")
+    print(f"DoD: {'met' if result['dod'] else 'not met'} ({run_dir / 'gates.md'})")
+    return result
+
+
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+
+
+def _run_one(video: Path, cfg, out, args) -> int:
+    run_dir, health = pipeline.run(video, cfg, out)
+    # 0: everything asked for succeeded; 2: finished with gaps (see report and gates), rerun to retry.
+    ok = health["complete"]
+    if ok and (args.cards or args.full):
+        ok = cards.generate(run_dir, cfg)["complete"]
+    if health["complete"] and args.full:
+        ok = textstages.narrative(run_dir, cfg)["status"] == "OK" and ok
+        ok = textstages.review(run_dir, cfg)["status"] == "OK" and ok
+    result = _gates(run_dir)
+    if args.clean:
+        print(f"freed {pipeline.clean(run_dir) / 1e6:.1f} MB of intermediate files")
+    return 0 if (result["dod"] if args.full else ok) else 2
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="vpp")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("doctor", help="check tools, config and backend")
+    d.add_argument("--config", default="config.yaml")
+    d.add_argument("--skip-model-test", action="store_true", help="do not send a test image to the model")
+    r = sub.add_parser("run", help="analyse a video, or every video in a folder (resumes unfinished runs)")
+    r.add_argument("video", help="a video file, or a folder of video files")
+    r.add_argument("--config", default="config.yaml")
+    r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
+    r.add_argument("--cards", action="store_true", help="also generate cards when every window succeeded")
+    r.add_argument("--full", action="store_true", help="cards, narrative and review too; exit 0 only if the DoD is met")
+    for name, text in (
+        ("cards", "generate one video prompt card per beat of a finished run"),
+        ("narrative", "write the performance narrative of a finished run"),
+        ("review", "model review for spatial/temporal contradictions (feeds G4 and G5)"),
+    ):
+        c = sub.add_parser(name, help=text)
+        c.add_argument("run_dir")
+        c.add_argument("--config", default="config.yaml")
+    r.add_argument("--clean", action="store_true", help="delete regenerable intermediate files afterwards")
+    sub.add_parser("gates", help="recompute the G1-G7 summary of a run").add_argument("run_dir")
+    sub.add_parser("clean", help="delete regenerable intermediate files of a run").add_argument("run_dir")
+    p = sub.add_parser("probe", help="print source video metadata")
+    p.add_argument("video")
+    s = sub.add_parser("sheet", help="HTML contact sheet with frame IDs and timestamps")
+    s.add_argument("video")
+    s.add_argument("--fps", type=float, default=2.0)
+    s.add_argument("--out", default=None, help="default: <video name>_sheet next to the video")
+    g = sub.add_parser("golden", help="golden set tools").add_subparsers(dest="sub", required=True)
+    g.add_parser("check", help="validate manifest and annotations").add_argument("dir", nargs="?", default="golden")
+    e = sub.add_parser("eval", help="score output against the golden set").add_subparsers(dest="sub", required=True)
+    es = e.add_parser("score")
+    es.add_argument("--golden", required=True)
+    es.add_argument("--pred", required=True)
+    es.add_argument("--out", required=True)
+    es.add_argument("--reviews", default=None, help="human review file to read verdicts from and queue new items in")
+    eb = e.add_parser("batch", help="run and score every golden video available on this machine")
+    eb.add_argument("dir", nargs="?", default="golden")
+    eb.add_argument("--config", default="config.yaml")
+    eb.add_argument("--out", required=True)
+    ec = e.add_parser("compare")
+    ec.add_argument("before")
+    ec.add_argument("after")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_console()
+    args = _parser().parse_args(argv)
+    try:
+        if args.cmd == "doctor":
+            return doctor(args.config, not args.skip_model_test)
+        if args.cmd == "run":
+            cfg = load_config(args.config)
+            target = Path(args.video)
+            if not target.is_dir():
+                return _run_one(target, cfg, args.out, args)
+            videos = sorted(p for p in target.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES)
+            if not videos:
+                raise ValueError(f"no video files in {target}")
+            # Each video is analysed and delivered independently; one failure does not stop the rest.
+            codes = {}
+            for video in videos:
+                try:
+                    codes[video.name] = _run_one(video, cfg, Path(args.out) / video.stem if args.out else None, args)
+                except (media.MediaError, audio.AudioUnavailable, OSError, ValueError) as exc:
+                    print(f"error: {video.name}: {exc}", file=sys.stderr)
+                    codes[video.name] = 1
+            for name, code in codes.items():
+                print(f"[{ {0: 'done', 2: 'incomplete'}.get(code, 'error') }] {name}")
+            return 0 if not any(codes.values()) else 2
+        if args.cmd == "clean":
+            freed = pipeline.clean(Path(args.run_dir))
+            print(f"freed {freed / 1e6:.1f} MB in {args.run_dir}")
+            return 0
+        if args.cmd in ("cards", "narrative", "review", "gates"):
+            run_dir = Path(args.run_dir)
+            if args.cmd == "gates":
+                return 0 if _gates(run_dir)["dod"] else 2
+            cfg = load_config(args.config)
+            if args.cmd == "cards":
+                ok = cards.generate(run_dir, cfg)["complete"]
+            elif args.cmd == "narrative":
+                ok = textstages.narrative(run_dir, cfg)["status"] == "OK"
+            else:
+                ok = textstages.review(run_dir, cfg)["status"] == "OK"
+            _gates(run_dir)
+            return 0 if ok else 2
+        if args.cmd == "probe":
+            print(json.dumps(dataclasses.asdict(media.probe(args.video)), indent=2))
+            return 0
+        if args.cmd == "sheet":
+            if args.fps <= 0:
+                raise ValueError("--fps must be positive")
+            video = Path(args.video)
+            out = Path(args.out) if args.out else video.with_name(video.stem + "_sheet")
+            print(f"written: {build_sheet(video, out, args.fps)}")
+            return 0
+        if args.cmd == "golden":
+            return golden_check(args.dir)
+        if args.sub == "batch":
+            return eval_batch(args.dir, args.config, args.out)
+        if args.sub == "score":
+            return eval_score(args.golden, args.pred, args.out, args.reviews)
+        return eval_compare(args.before, args.after)
+    except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

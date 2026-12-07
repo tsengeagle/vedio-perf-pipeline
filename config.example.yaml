@@ -1,0 +1,24 @@
+llm:
+  api_base: "http://localhost:11434/v1"   # Ollama; LM Studio: http://localhost:1234/v1
+  api_key: "local-no-key-needed"
+  model: "qwen2.5vl:7b"
+  max_frames_per_call: 16
+
+prompt_mode: "MODE_LOCAL_RAW"             # MODE_CLOUD_SFW | MODE_LOCAL_RAW
+
+sampling:
+  strategy: "two_pass"
+  coarse_fps: 0.5
+  fine_fps: 2.0
+  scene_threshold: 0.3                    # 剪接點偵測門檻；誤判多就調高
+
+audio:
+  enabled: true                           # 語音轉錄（faster-whisper）
+  language: "ja"
+  sound_activity: true                    # 有聲音／靜音時間軸（只需 ffmpeg）
+
+# 生成卡是純文字階段；想用不同的（例如較強的文字）模型時再啟用
+# cards:
+#   llm:
+#     api_base: "http://localhost:11434/v1"
+#     model: "qwen2.5:14b"
