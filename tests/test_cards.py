@@ -45,6 +45,19 @@ def test_card_schema_rejects_dependent_or_non_english_prompts():
         cards.Card.model_validate(good_card(suggested_strategy="V2V"))
 
 
+@pytest.mark.parametrize("mode", ["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"])
+def test_card_prompt_says_what_to_write_when_a_beat_has_no_contact(mode):
+    # The schema rejects empty sections, so the model must be told that a beat without
+    # contact still needs a Contact Mechanics section; a real 7B model left it empty otherwise.
+    system = cards.load_card_prompt(mode)
+    assert "不得留空字串" in system
+    assert "沒有肢體接觸時，contact_mechanics" in system and "No physical contact" in system
+    bad = good_card()
+    bad["prompt"]["contact_mechanics"] = ""
+    with pytest.raises(ValidationError, match="contact_mechanics is empty"):
+        cards.Card.model_validate(bad)
+
+
 def test_cards_config_does_not_change_the_observation_fingerprint(server):
     a = make_cfg(server)
     b = make_cfg(server, cards={"llm": {"api_base": server.url, "model": "writer"}})
