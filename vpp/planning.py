@@ -35,6 +35,37 @@ def fixed_chunks(duration: float, chunk: float, overlap: float) -> list[Interval
         cur += step
 
 
+def shot_spans(duration: float, cuts: list[float]) -> list[tuple[float, float]]:
+    """The video as consecutive shots: [0, cut), [cut, next cut), ... up to the end."""
+    edges = [0.0]
+    for cut in sorted(cuts):
+        if cut - edges[-1] > _EPS and duration - cut > _EPS:
+            edges.append(cut)
+    edges.append(duration)
+    return [(_r(a), _r(b)) for a, b in zip(edges, edges[1:])]
+
+
+def fixed_chunks_by_shot(duration: float, chunk: float, overlap: float, cuts: list[float]) -> list[Interval]:
+    """Fixed chunks laid out inside each shot, so no chunk shows the model two shots.
+
+    Overlap applies between chunks of the same shot only. Without cuts this is `fixed_chunks`.
+    """
+    out: list[Interval] = []
+    for start, end in shot_spans(duration, cuts):
+        for iv in fixed_chunks(end - start, chunk, overlap):
+            out.append(Interval(_r(start + iv.start), _r(start + iv.end), f"fixed chunk {len(out) + 1}"))
+    return out
+
+
+def split_at_cuts(plan: list[Interval], cuts: list[float]) -> list[Interval]:
+    """Cut every interval at the shot boundaries that fall strictly inside it."""
+    out: list[Interval] = []
+    for iv in plan:
+        edges = [iv.start] + [c for c in sorted(cuts) if iv.start + _EPS < c < iv.end - _EPS] + [iv.end]
+        out += [replace(iv, start=_r(a), end=_r(b)) for a, b in zip(edges, edges[1:])]
+    return out
+
+
 def _split(iv: Interval, max_len: float) -> list[Interval]:
     out, cur = [], iv.start
     while iv.end - cur > max_len + _EPS:

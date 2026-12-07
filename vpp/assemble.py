@@ -12,8 +12,14 @@ def _norm(fid) -> str:
     return fid.strip().upper() if isinstance(fid, str) else ""
 
 
-def resolve_observation(obs: Observation, frames: dict[str, float], fps: float, window: int) -> dict:
-    """Map frame IDs to times. Anything referencing a frame the model was not shown is rejected."""
+def resolve_observation(
+    obs: Observation, frames: dict[str, float], fps: float, window: int, limit: float | None = None
+) -> dict:
+    """Map frame IDs to times. Anything referencing a frame the model was not shown is rejected.
+
+    `limit` is where the window ends. A one-frame beat lasts one sampling step, but never past it:
+    the window may stop at a cut, and the beat belongs to the shot the model saw.
+    """
     beats, rejected = [], []
     for beat in obs.beats:
         start_id = _norm(beat.start_frame)
@@ -24,6 +30,8 @@ def resolve_observation(obs: Observation, frames: dict[str, float], fps: float, 
         end = frames.get(_norm(beat.end_frame), start)
         if end <= start:
             end = round(start + 1.0 / fps, 3)
+            if limit is not None and start < limit < end:
+                end = limit
         keyframes, bad = resolve_keyframes(beat.keyframes, frames)
         rejected += [{"kind": "keyframe", **b} for b in bad]
         if not keyframes:

@@ -4,9 +4,12 @@ from vpp.planning import (
     Interval,
     coverage_gaps,
     fixed_chunks,
+    fixed_chunks_by_shot,
     frame_timestamps,
     normalize_intervals,
     plan_two_tier,
+    shot_spans,
+    split_at_cuts,
     split_by_frame_budget,
 )
 
@@ -19,6 +22,36 @@ def test_fixed_chunks_cover_whole_duration_with_overlap():
 
 def test_fixed_chunks_short_video_single_chunk():
     assert [(c.start, c.end) for c in fixed_chunks(3.0, 25.0, 2.0)] == [(0.0, 3.0)]
+
+
+def test_shot_spans_ignore_cuts_at_the_edges_and_repeats():
+    assert shot_spans(10.0, []) == [(0.0, 10.0)]
+    assert shot_spans(10.0, [7.5, 2.875, 2.875, 0.0, 10.0]) == [(0.0, 2.875), (2.875, 7.5), (7.5, 10.0)]
+
+
+def test_fixed_chunks_by_shot_never_cross_a_cut_and_cover_everything():
+    spans = lambda chunks: [(c.start, c.end) for c in chunks]  # noqa: E731
+    assert spans(fixed_chunks_by_shot(60.0, 25.0, 2.0, [])) == spans(fixed_chunks(60.0, 25.0, 2.0))
+    cuts = [2.875, 17.917]
+    chunks = fixed_chunks_by_shot(20.0, 6.0, 2.0, cuts)
+    assert spans(chunks) == [
+        (0.0, 2.875),                                                   # a shot shorter than one chunk
+        (2.875, 8.875), (6.875, 12.875), (10.875, 16.875), (14.875, 17.917),  # overlap inside the shot only
+        (17.917, 20.0),
+    ]
+    assert coverage_gaps(chunks, 20.0) == []
+    assert not any(c.start < cut < c.end for c in chunks for cut in cuts)
+    assert [c.reason for c in chunks] == [f"fixed chunk {n}" for n in range(1, 7)]
+
+
+def test_split_at_cuts_keeps_tier_and_reason():
+    plan = [Interval(0.0, 4.0, "low activity", "coarse"), Interval(4.0, 9.0, "turn", "fine")]
+    out = split_at_cuts(plan, [4.0, 6.5, 2.0])
+    assert [(i.start, i.end, i.tier, i.reason) for i in out] == [
+        (0.0, 2.0, "coarse", "low activity"), (2.0, 4.0, "coarse", "low activity"),
+        (4.0, 6.5, "fine", "turn"), (6.5, 9.0, "fine", "turn"),
+    ]
+    assert split_at_cuts(plan, []) == plan
 
 
 def test_fixed_chunks_reject_bad_args():

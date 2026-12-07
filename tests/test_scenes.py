@@ -45,23 +45,28 @@ def test_detect_cuts_finds_hard_cuts_and_nothing_in_a_single_shot(three_shots, t
     assert media.detect_cuts(three_shots, 0.3, min_gap=3.0) == pytest.approx([2.0], abs=0.11)
 
 
-def test_detected_cuts_drive_shots_prompts_and_gate_g5(three_shots, server, tmp_path):
-    cfg = make_cfg(server)
+def test_detected_cuts_bound_the_windows_so_no_beat_spans_two_shots(three_shots, server, tmp_path):
+    cfg = make_cfg(server)  # one 6-second chunk with a 4-frame budget would otherwise span both cuts
     run_dir, _ = go(three_shots, cfg, tmp_path)
     obs = load(run_dir, "observation.json")
-    assert obs["shots"] == pytest.approx([2.0, 4.0], abs=0.11)
+    cuts = obs["shots"]
+    assert cuts == pytest.approx([2.0, 4.0], abs=0.11)
     assert obs["shots_source"] == "ffmpeg scene score > 0.3" and obs["model_shots"] == []
     assert load(run_dir, "shots.json")["threshold"] == 0.3
-    # The model is told where the cuts are, in terms of the frames it can see.
-    first, second = (r["user_text"] for r in server.requests)
-    assert "（F0003 起為新鏡頭）" in first and "（F0006 起為新鏡頭）" in second
-    # Beat 1 is 0-2s (shot 1). Beat 2 is 3-5s: it starts in shot 2 and runs across the cut at 4s.
-    assert [b["shot"] for b in obs["beats"]] == [1, 2]
+    # One request per shot: every window starts and ends on a shot boundary.
+    windows = [load(run_dir, f"windows/w{n:04d}.json") for n in (1, 2, 3)]
+    assert [(w["start"], w["end"]) for w in windows] == [(0.0, cuts[0]), (cuts[0], cuts[1]), (cuts[1], 6.0)]
+    assert len(server.requests) == 3
+    for w in windows:
+        assert all(w["start"] <= t < w["end"] for t in w["frames"].values())
+    # Nothing is left to tell the model about: no cut lies inside a window.
+    assert all("已偵測到的剪接點" not in r["user_text"] for r in server.requests)
+    assert [b["shot"] for b in obs["beats"]] == [1, 2, 3]
+    assert not any(b["start"] < cut < b["end"] for b in obs["beats"] for cut in cuts)
     text = (run_dir / "report.md").read_text(encoding="utf-8")
     assert "剪接點（來源：ffmpeg scene score > 0.3）" in text and "### Shot 02 / Beat 002" in text
     textstages.review(run_dir, cfg, log=lambda _: None, backoff=0)
-    g5 = gates.evaluate(run_dir)["gates"][4]
-    assert g5["status"] == "FAIL" and "Beat 2 跨越剪接點" in g5["reason"]
+    assert gates.evaluate(run_dir)["gates"][4]["status"] == "PASS"
 
 
 def test_detection_can_be_switched_off(three_shots, server, tmp_path):
@@ -77,8 +82,11 @@ def test_two_pass_always_reads_closely_around_cuts(three_shots, server, tmp_path
     cfg = make_cfg(server, sampling={"strategy": "two_pass", "fine_fps": 2.0})
     run_dir, _ = go(three_shots, cfg, tmp_path)
     plan = [(p["start"], p["end"], p["tier"]) for p in load(run_dir, "plan.json")]
-    assert [tier for _, _, tier in plan] == ["coarse", "fine", "coarse"]
-    assert plan[1][0] == pytest.approx(1.0, abs=0.11) and plan[1][1] == pytest.approx(5.0, abs=0.11)
+    # Fine from 1s to 5s as before, now split at the two cuts.
+    assert [tier for _, _, tier in plan] == ["coarse", "fine", "fine", "fine", "coarse"]
+    assert plan[1][0] == pytest.approx(1.0, abs=0.11) and plan[3][1] == pytest.approx(5.0, abs=0.11)
+    cuts = load(run_dir, "shots.json")["cuts"]
+    assert [plan[1][1], plan[2][1]] == cuts and [plan[2][0], plan[3][0]] == cuts
 
 
 def test_threshold_is_part_of_the_run_identity(three_shots, server, tmp_path):
