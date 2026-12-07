@@ -10,10 +10,12 @@ import urllib.error
 import urllib.request
 
 import os
+import tempfile
 from pathlib import Path
 
-from . import audio, cards, gates, golden, humanreview, media, pipeline, scoring, store, textstages
+from . import audio, cards, gates, golden, humanreview, llm, media, pipeline, scoring, store, textstages
 from .config import load_config
+from .parsing import ParseError, extract_json
 from .sheet import build_sheet
 
 
@@ -38,7 +40,55 @@ def _check_backend(api_base: str, api_key: str, model: str) -> tuple[bool, str]:
     return True, f"model '{model}' available"
 
 
-def doctor(config_path: str) -> int:
+_PROBE_SYSTEM = (
+    "This is a vision test. Look at the image and answer with one JSON object only, "
+    'in the form {"left": "<colour of the left half>", "right": "<colour of the right half>"}.'
+)
+_PROBE_SCHEMA = {
+    "type": "object",
+    "properties": {"left": {"type": "string"}, "right": {"type": "string"}},
+    "required": ["left", "right"],
+}
+
+
+def _probe_once(cfg, image: Path) -> tuple[str, str]:
+    """Returns (outcome, detail); outcome is ok / rejected / blind / unreadable / failed."""
+    messages = llm.build_messages(_PROBE_SYSTEM, "Which colours do you see?", [("[test image]", image)])
+    result = llm.chat(cfg, messages, "probe", _PROBE_SCHEMA, backoff=1.0)
+    if result.status == llm.FAILED:
+        return ("rejected" if "HTTP 400" in result.detail else "failed"), result.detail
+    if result.status != llm.OK:
+        return "failed", f"{result.status}: {result.detail}"
+    try:
+        answer = extract_json(result.text)
+    except ParseError:
+        return "unreadable", result.text.strip()[:120]
+    seen = f"left={answer.get('left')!r}, right={answer.get('right')!r}"
+    correct = "red" in str(answer.get("left")).lower() and "blue" in str(answer.get("right")).lower()
+    return ("ok" if correct else "blind"), seen
+
+
+def _check_model(cfg) -> tuple[bool, str]:
+    """One real request: can the model see an image and answer in the requested format?"""
+    with tempfile.TemporaryDirectory() as tmp:
+        image = media.make_test_image(Path(tmp) / "probe.jpg")
+        outcome, detail = _probe_once(cfg, image)
+        fmt = cfg.response_format
+        if outcome == "ok":
+            return True, f"sees images and answers as JSON with response_format={fmt} ({detail})"
+        if fmt != "none" and outcome in ("rejected", "unreadable"):
+            retry, retry_detail = _probe_once(cfg.model_copy(update={"response_format": "none"}), image)
+            if retry == "ok":
+                return False, f'response_format={fmt} does not work here, but "none" does: set llm.response_format: "none"'
+            outcome, detail = retry, retry_detail
+    if outcome == "blind":
+        return False, f"answered {detail}, expected left=red, right=blue: the model may not support image input"
+    if outcome == "unreadable":
+        return False, f"did not answer with JSON: {detail}"
+    return False, detail
+
+
+def doctor(config_path: str, test_model: bool = True) -> int:
     checks: list[tuple[str, bool, str]] = []
     checks.append(("python >= 3.11", sys.version_info >= (3, 11), sys.version.split()[0]))
     for tool in ("ffmpeg", "ffprobe"):
@@ -56,6 +106,12 @@ def doctor(config_path: str) -> int:
     if cfg is not None:
         ok, detail = _check_backend(cfg.llm.api_base, cfg.llm.api_key, cfg.llm.model)
         checks.append(("llm backend", ok, detail))
+        tools_ok = all(passed for name, passed, _ in checks if name in ("ffmpeg", "ffprobe"))
+        if ok and tools_ok and test_model:
+            checks.append(("model test", *_check_model(cfg.llm)))
+        if cfg.cards.llm is not None:
+            text = cfg.cards.llm
+            checks.append(("cards backend", *_check_backend(text.api_base, text.api_key, text.model)))
         if cfg.audio.enabled:
             has = importlib.util.find_spec("faster_whisper") is not None
             checks.append(("faster-whisper", has, "installed" if has else "pip install 'vpp[audio]'"))
@@ -173,6 +229,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("doctor", help="check tools, config and backend")
     d.add_argument("--config", default="config.yaml")
+    d.add_argument("--skip-model-test", action="store_true", help="do not send a test image to the model")
     r = sub.add_parser("run", help="analyse a video (resumes an unfinished run)")
     r.add_argument("video")
     r.add_argument("--config", default="config.yaml")
@@ -213,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.cmd == "doctor":
-            return doctor(args.config)
+            return doctor(args.config, not args.skip_model_test)
         if args.cmd == "run":
             cfg = load_config(args.config)
             run_dir, health = pipeline.run(Path(args.video), cfg, args.out)

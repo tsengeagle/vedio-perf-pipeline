@@ -166,3 +166,14 @@ def detect_cuts(video: Path, threshold: float, min_gap: float = 0.5) -> list[flo
         if ts > 0 and (not cuts or ts - cuts[-1] >= min_gap):
             cuts.append(ts)
     return cuts
+
+
+def make_test_image(out: Path) -> Path:
+    """A small image with a known answer: left half red, right half blue."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _run([
+        find_tool("ffmpeg"), "-v", "error", "-y",
+        "-f", "lavfi", "-i", "color=red:s=128x128", "-f", "lavfi", "-i", "color=blue:s=128x128",
+        "-filter_complex", "hstack", "-frames:v", "1", str(out),
+    ])
+    return out

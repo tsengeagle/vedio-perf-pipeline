@@ -6,7 +6,7 @@
 
 ## 1. 一句話現況
 
-程式功能齊全、120 個測試在三個平台通過，但**從未對真實模型跑過**。下一件事是在目標機器上跑第一支真實短片。
+程式功能齊全、126 個測試在三個平台通過，但**從未對真實模型跑過**。下一件事是在目標機器上跑第一支真實短片。
 
 ## 2. 背景與已定案決策
 
@@ -106,7 +106,7 @@ flowchart TD
 | 項目 | 風險 | 怎麼驗證 |
 |---|---|---|
 | 真實 VLM 能否穩定輸出觀察 JSON | 高；欄位多，7B 模型可能常 INVALID 或 TRUNCATED | 跑短片看 `health.json` 的狀態分布與重試數 |
-| `response_format: json_schema` 在 Ollama、LM Studio 的相容性 | 中；不支援時整批 FAILED | 看 FAILED 的原因；必要時設 `none` |
+| `response_format: json_schema` 在 Ollama、LM Studio 的相容性 | 中；不支援時整批 FAILED | `vpp doctor` 的 model test 會實測並提示是否改成 `none` |
 | Ollama 的 context 長度 | 中；據我所知 OpenAI 相容端點無法在請求中設定 `num_ctx`，超量會被靜默截斷，**此點未查證** | 比較 8 張與 16 張影格的結果品質 |
 | `audio.py` | 中；從未執行，參數沿用草稿 | 用有語音的短片跑一次 |
 | 場景門檻 0.3 | 低；可調 | golden set 的 `shot_precision`、`shot_recall` |

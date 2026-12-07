@@ -41,6 +41,8 @@ def good_card(evidence="F0001", **over):
 
 
 def default_behaviour(req):
+    if req["kind"] == "probe":
+        return reply('{"left": "Red", "right": "blue"}')
     if req["kind"] == "narrative":
         return reply("A 站在畫面左側，先轉頭看向 B；B 隨後抬眼回望。")
     if req["kind"] == "review":
@@ -68,6 +70,7 @@ def default_behaviour(req):
 class FakeLLM:
     def __init__(self):
         self.requests = []
+        self.models = ["fake"]
         self.script = []  # callables consumed in order; afterwards `behaviour` is used
         self.behaviour = default_behaviour
         owner = self
@@ -76,6 +79,14 @@ class FakeLLM:
             def log_message(self, *args):
                 pass
 
+            def do_GET(self):
+                data = json.dumps({"data": [{"id": m} for m in owner.models]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
                 system = body["messages"][0]["content"]
@@ -83,7 +94,7 @@ class FakeLLM:
                 texts = [p["text"] for p in parts if p["type"] == "text"]
                 req = {
                     "kind": next((kind for kind, mark in [
-                        ("cards", "character_definition"), ("review", "spatial_issues"),
+                        ("probe", "vision test"), ("cards", "character_definition"), ("review", "spatial_issues"),
                         ("pass1", "intervals"), ("narrative", "表演短文")] if mark in system), "observe"),
                     "system": system,
                     "user_text": texts[0],

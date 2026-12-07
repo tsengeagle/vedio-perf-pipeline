@@ -10,7 +10,7 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 單元與整合測試（120 個） | 三個平台的 CI 通過 |
+| 單元與整合測試（126 個） | 三個平台的 CI 通過 |
 | ffmpeg 抽幀、關鍵幀、場景偵測 | 以真實 ffmpeg 對合成影片測試 |
 | 模型相關流程 | 只對假的 OpenAI 相容伺服器測試 |
 | 真實 VLM 的輸出品質與 JSON 穩定度 | 未驗證 |
@@ -35,6 +35,30 @@ vpp doctor --config config.yaml
 
 `vpp doctor` 逐項回報 PASS 或 FAIL，全部通過再往下。VLM 後端（Ollama 或 LM Studio）要先在本機啟動並載入模型。
 
+其中「model test」會送一張左紅右藍的測試圖給模型，確認它看得到圖、且後端接受設定的 `response_format`；不接受時會直接提示該改成 `"none"`。不想送出請求可加 `--skip-model-test`。
+
+### Windows（PowerShell）逐步
+
+```powershell
+winget install Python.Python.3.12
+winget install Gyan.FFmpeg
+winget install Ollama.Ollama
+# 重新開啟 PowerShell 讓 PATH 生效
+ollama pull qwen2.5vl:7b
+
+git clone https://github.com/tsengeagle/vedio-perf-pipeline.git
+cd vedio-perf-pipeline
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev,audio]"
+Copy-Item config.example.yaml config.yaml
+vpp doctor --config config.yaml
+vpp run C:\path\to\clip.mp4 --config config.yaml --full
+```
+
+- `Activate.ps1` 被執行原則擋下時，先執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
+- 音訊轉錄預設用 CPU（`audio.device: cpu`），不需要另外安裝 CUDA 函式庫。
+
 ## 快速開始
 
 ```bash
@@ -56,7 +80,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 
 | 指令 | 用途 |
 |---|---|
-| `vpp doctor --config C` | 檢查 Python、ffmpeg、設定檔、後端與模型、faster-whisper |
+| `vpp doctor --config C [--skip-model-test]` | 檢查 Python、ffmpeg、設定檔、後端與模型（含一次實際的看圖測試）、faster-whisper |
 | `vpp probe VIDEO` | 顯示片長、解析度、FPS、編碼、有無音軌 |
 | `vpp run VIDEO --config C [--out DIR] [--cards] [--full]` | 觀察階段；`--cards` 加生成卡；`--full` 再加短文與審查 |
 | `vpp cards RUN --config C` | 每個 beat 產生一張生成卡 |
