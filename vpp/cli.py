@@ -9,8 +9,11 @@ import sys
 import urllib.error
 import urllib.request
 
-from . import media
+from pathlib import Path
+
+from . import golden, media, scoring, store
 from .config import load_config
+from .sheet import build_sheet
 
 
 def _utf8_console() -> None:
@@ -60,23 +63,126 @@ def doctor(config_path: str) -> int:
     return 0 if all(ok for _, ok, _ in checks) else 1
 
 
-def main(argv: list[str] | None = None) -> int:
-    _utf8_console()
+def golden_check(directory: str) -> int:
+    """Validate the manifest and every annotation; verify local videos when present."""
+    root = Path(directory)
+    failures = 0
+
+    def report(level: str, msg: str) -> None:
+        nonlocal failures
+        failures += level == "FAIL"
+        print(f"[{level}] {msg}")
+
+    try:
+        manifest = golden.load_manifest(root / "manifest.yaml")
+    except golden.GoldenError as exc:
+        report("FAIL", str(exc))
+        return 1
+    entries = {v.id: v for v in manifest.videos}
+    annotated = set()
+    for path in sorted(root.glob("*.yaml")):
+        if path.name == "manifest.yaml":
+            continue
+        try:
+            ann = golden.load_annotation(path)
+        except golden.GoldenError as exc:
+            report("FAIL", str(exc))
+            continue
+        annotated.add(ann.video)
+        entry = entries.get(ann.video)
+        if entry is None:
+            report("FAIL", f"{path.name}: video '{ann.video}' is not in manifest.yaml")
+            continue
+        local = Path(entry.path).expanduser() if entry.path else None
+        if local is None or not local.is_file():
+            report("WARN", f"{path.name}: annotation valid; video not available locally, times not checked")
+            continue
+        try:
+            problems = golden.check_against_duration(ann, media.probe(local).duration)
+        except media.MediaError as exc:
+            report("FAIL", f"{path.name}: {exc}")
+            continue
+        if entry.sha256 and store.sha256_file(local) != entry.sha256:
+            problems.append("sha256 does not match manifest")
+        if not entry.sha256:
+            report("WARN", f"{path.name}: no sha256 in manifest (sha256: {store.sha256_file(local)})")
+        for problem in problems:
+            report("FAIL", f"{path.name}: {problem}")
+        if not problems:
+            report("PASS", f"{path.name}: {len(ann.beats)} beats, {len(ann.shots)} cuts")
+    for missing in sorted(set(entries) - annotated):
+        report("WARN", f"manifest video '{missing}' has no annotation file")
+    return 1 if failures else 0
+
+
+def eval_score(golden_path: str, pred_path: str, out_dir: str) -> int:
+    ann = golden.load_annotation(Path(golden_path))
+    pred = json.loads(Path(pred_path).read_text(encoding="utf-8"))
+    metrics = scoring.score(pred, ann.model_dump())
+    store.write_json(Path(out_dir) / "metrics.json", metrics)
+    store.write_text(Path(out_dir) / "eval_report.md", scoring.render_report(ann.video, metrics))
+    for metric in scoring.DIRECTION:
+        value = metrics[metric]
+        print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
+    print(f"written: {Path(out_dir) / 'eval_report.md'}")
+    return 0
+
+
+def eval_compare(before: str, after: str) -> int:
+    a = json.loads(Path(before).read_text(encoding="utf-8"))
+    b = json.loads(Path(after).read_text(encoding="utf-8"))
+    print(scoring.render_compare(scoring.compare(a, b)), end="")
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vpp")
     sub = parser.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("doctor", help="check tools, config and backend")
     d.add_argument("--config", default="config.yaml")
     p = sub.add_parser("probe", help="print source video metadata")
     p.add_argument("video")
-    args = parser.parse_args(argv)
-    if args.cmd == "doctor":
-        return doctor(args.config)
+    s = sub.add_parser("sheet", help="HTML contact sheet with frame IDs and timestamps")
+    s.add_argument("video")
+    s.add_argument("--fps", type=float, default=2.0)
+    s.add_argument("--out", default=None, help="default: <video name>_sheet next to the video")
+    g = sub.add_parser("golden", help="golden set tools").add_subparsers(dest="sub", required=True)
+    g.add_parser("check", help="validate manifest and annotations").add_argument("dir", nargs="?", default="golden")
+    e = sub.add_parser("eval", help="score output against the golden set").add_subparsers(dest="sub", required=True)
+    es = e.add_parser("score")
+    es.add_argument("--golden", required=True)
+    es.add_argument("--pred", required=True)
+    es.add_argument("--out", required=True)
+    ec = e.add_parser("compare")
+    ec.add_argument("before")
+    ec.add_argument("after")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_console()
+    args = _parser().parse_args(argv)
     try:
-        print(json.dumps(dataclasses.asdict(media.probe(args.video)), indent=2))
-    except media.MediaError as exc:
+        if args.cmd == "doctor":
+            return doctor(args.config)
+        if args.cmd == "probe":
+            print(json.dumps(dataclasses.asdict(media.probe(args.video)), indent=2))
+            return 0
+        if args.cmd == "sheet":
+            if args.fps <= 0:
+                raise ValueError("--fps must be positive")
+            video = Path(args.video)
+            out = Path(args.out) if args.out else video.with_name(video.stem + "_sheet")
+            print(f"written: {build_sheet(video, out, args.fps)}")
+            return 0
+        if args.cmd == "golden":
+            return golden_check(args.dir)
+        if args.sub == "score":
+            return eval_score(args.golden, args.pred, args.out)
+        return eval_compare(args.before, args.after)
+    except (media.MediaError, golden.GoldenError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":

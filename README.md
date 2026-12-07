@@ -16,7 +16,7 @@
 
 ## 現況
 
-純函式核心、ffmpeg 媒體層、環境檢查指令已完成並有測試。尚未串接 Whisper 與 VLM。
+純函式核心、ffmpeg 媒體層、環境檢查、golden set 校驗與評分已完成並有測試。尚未串接 Whisper 與 VLM，因此還沒有能產出觀察結果的主流程。
 
 | 模組 | 職責 |
 |---|---|
@@ -27,7 +27,12 @@
 | `vpp/keyframes.py` | 影格 ID 索引與關鍵幀校驗 |
 | `vpp/media.py` | ffprobe 來源資訊、逐時間碼抽幀、原解析度 PNG、音軌抽取 |
 | `vpp/store.py` | 原子寫檔、以指紋為鍵的執行目錄 |
-| `vpp/cli.py` | `vpp doctor` 環境檢查、`vpp probe` 來源資訊 |
+| `vpp/golden.py` | golden set 清單與標註的格式校驗 |
+| `vpp/scoring.py` | 剪接點與 beat 的配對評分、兩次執行比較 |
+| `vpp/sheet.py` | 帶影格 ID 與時間碼的 HTML 縮圖總表 |
+| `vpp/cli.py` | `vpp doctor`、`probe`、`sheet`、`golden check`、`eval score`、`eval compare` |
+
+Golden set 的提供方式與指標定義見 `golden/README.md`。
 
 ## 安裝
 
