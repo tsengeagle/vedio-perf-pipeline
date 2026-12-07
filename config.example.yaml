@@ -1,0 +1,16 @@
+llm:
+  api_base: "http://localhost:11434/v1"   # Ollama; LM Studio: http://localhost:1234/v1
+  api_key: "local-no-key-needed"
+  model: "qwen2.5vl:7b"
+  max_frames_per_call: 16
+
+prompt_mode: "MODE_LOCAL_RAW"             # MODE_CLOUD_SFW | MODE_LOCAL_RAW
+
+sampling:
+  strategy: "two_pass"
+  coarse_fps: 0.5
+  fine_fps: 2.0
+
+audio:
+  enabled: true
+  language: "ja"

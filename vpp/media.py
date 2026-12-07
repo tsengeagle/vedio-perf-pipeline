@@ -1,0 +1,131 @@
+"""ffmpeg / ffprobe wrappers. No shell, list arguments only, so it behaves the same on Windows, macOS and Linux."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+from typing import Optional
+
+_INSTALL_HINT = {
+    "win32": "winget install Gyan.FFmpeg",
+    "darwin": "brew install ffmpeg",
+}
+
+
+class MediaError(RuntimeError):
+    pass
+
+
+class ToolNotFound(MediaError):
+    pass
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    duration: float
+    width: int
+    height: int
+    fps: Optional[float]
+    video_codec: str
+    has_audio: bool
+
+
+def find_tool(name: str, override: Optional[str] = None) -> str:
+    found = shutil.which(override or name)
+    if not found:
+        hint = _INSTALL_HINT.get(sys.platform, "install ffmpeg with your package manager")
+        raise ToolNotFound(f"'{override or name}' not found on PATH ({hint})")
+    return found
+
+
+def _run(cmd: list[str]) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(cmd, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    except subprocess.CalledProcessError as exc:
+        tail = exc.stderr.decode("utf-8", "replace").strip()[-500:]
+        raise MediaError(f"{Path(cmd[0]).name} failed: {tail}") from exc
+
+
+def probe(video: Path) -> VideoInfo:
+    video = Path(video)
+    if not video.is_file():
+        raise MediaError(f"video not found: {video}")
+    out = _run([
+        find_tool("ffprobe"), "-v", "error", "-of", "json",
+        "-show_format", "-show_streams", str(video),
+    ]).stdout
+    data = json.loads(out.decode("utf-8"))
+    streams = data.get("streams", [])
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if v is None:
+        raise MediaError(f"no video stream in {video}")
+    try:
+        duration = float(data["format"]["duration"])
+    except (KeyError, ValueError) as exc:
+        raise MediaError(f"cannot determine duration of {video}") from exc
+    fps = None
+    rate = v.get("avg_frame_rate") or ""
+    try:
+        fps = float(Fraction(rate)) or None
+    except (ValueError, ZeroDivisionError):
+        pass
+    return VideoInfo(
+        duration=duration,
+        width=int(v["width"]),
+        height=int(v["height"]),
+        fps=fps,
+        video_codec=v.get("codec_name", "unknown"),
+        has_audio=any(s.get("codec_type") == "audio" for s in streams),
+    )
+
+
+def _grab(video: Path, ts: float, out: Path, extra: list[str]) -> bool:
+    out.unlink(missing_ok=True)
+    _run([
+        find_tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{ts:.3f}", "-i", str(video),
+        "-frames:v", "1", *extra, str(out),
+    ])
+    # ffmpeg exits 0 and writes nothing when seeking past the end.
+    return out.is_file() and out.stat().st_size > 0
+
+
+def extract_frames(video: Path, out_dir: Path, frames: dict[str, float], max_width: int) -> dict[str, Path]:
+    """One downscaled JPEG per frame ID, taken at exactly that ID's timestamp.
+
+    The directory is emptied first, so it only ever holds this request's frames.
+    Timestamps that yield no image (past the end) are omitted from the result.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("*.jpg"):
+        stale.unlink()
+    scale = ["-vf", f"scale='min({max_width},iw)':-2", "-q:v", "3"]
+    result: dict[str, Path] = {}
+    for fid, ts in frames.items():
+        path = out_dir / f"{fid}.jpg"
+        if _grab(Path(video), ts, path, scale):
+            result[fid] = path
+    return result
+
+
+def extract_png(video: Path, ts: float, out: Path) -> Path:
+    """Full-resolution evidence frame. Raises if nothing was written."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not _grab(Path(video), ts, out, []):
+        out.unlink(missing_ok=True)
+        raise MediaError(f"no frame at {ts:.3f}s in {video}")
+    return out
+
+
+def extract_wav(video: Path, out: Path) -> Path:
+    if not probe(video).has_audio:
+        raise MediaError(f"no audio stream in {video}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _run([
+        find_tool("ffmpeg"), "-v", "error", "-y", "-i", str(video),
+        "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(out),
+    ])
+    return out

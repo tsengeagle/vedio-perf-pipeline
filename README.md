@@ -11,11 +11,12 @@
 | 雲端 / 地端 | 處理流程完全一致，僅 prompt 模式不同；後端差異只在 `llm` 設定 |
 | 關鍵幀 | 模型只能引用影格 ID（`F0001`），不接受自由時間碼 |
 | 覆蓋率 | `two_pass` 以 fine / coarse 兩層涵蓋全片，不留未分析時段 |
+| 平台 | Windows、macOS、Linux 原生執行，不依賴 Docker；ffmpeg 由使用者安裝於 PATH |
 | 續跑 | 快取以設定指紋（含模式、模型、取樣、prompt 與來源雜湊）為鍵 |
 
 ## 現況
 
-P0：純函式核心與單元測試。尚未串接 ffmpeg、Whisper 與 VLM。
+純函式核心、ffmpeg 媒體層、環境檢查指令已完成並有測試。尚未串接 Whisper 與 VLM。
 
 | 模組 | 職責 |
 |---|---|
@@ -24,6 +25,23 @@ P0：純函式核心與單元測試。尚未串接 ffmpeg、Whisper 與 VLM。
 | `vpp/timeline.py` | 音訊時間軸與停頓標記 |
 | `vpp/parsing.py` | 從模型輸出取出 JSON，失敗即拋錯 |
 | `vpp/keyframes.py` | 影格 ID 索引與關鍵幀校驗 |
+| `vpp/media.py` | ffprobe 來源資訊、逐時間碼抽幀、原解析度 PNG、音軌抽取 |
+| `vpp/store.py` | 原子寫檔、以指紋為鍵的執行目錄 |
+| `vpp/cli.py` | `vpp doctor` 環境檢查、`vpp probe` 來源資訊 |
+
+## 安裝
+
+| 平台 | ffmpeg |
+|---|---|
+| Windows | `winget install Gyan.FFmpeg` |
+| macOS | `brew install ffmpeg` |
+| Linux | 套件管理器安裝 `ffmpeg` |
+
+```bash
+pip install -e ".[dev,audio]"
+cp config.example.yaml config.yaml
+vpp doctor --config config.yaml
+```
 
 ## 測試
 
