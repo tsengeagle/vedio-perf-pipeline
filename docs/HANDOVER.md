@@ -10,8 +10,9 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 程式碼位置 | `main`（PR #1 已於 2026-12-07 合併） |
-| CI | 合併前的最後一個 commit 在 Ubuntu、macOS、Windows 全部通過 |
+| Repo | `tsengeagle/video-perf-pipeline`；2026-12-07 由 `vedio-perf-pipeline` 更名，舊網址會自動轉址 |
+| 程式碼位置 | `main`；PR #1（全部程式）與 PR #2（文件修正）皆已於 2026-12-07 合併，目前沒有開著的 PR |
+| CI | `main` 的最新 commit 在 Ubuntu、macOS、Windows 全部通過 |
 | 真實執行 | 尚未進行；等待 Windows 機器上的第一次結果 |
 | Golden set | 尚未建立；`golden/` 下只有說明文件 |
 
@@ -25,6 +26,12 @@
 | 治理 | G1–G7 總表與 DoD、檢查點與續跑、五種模型結果狀態 |
 | 評測 | 縮圖總表、標註校驗、單支與批次評分、兩次結果比較、人工覆核檔、管線健康度指標 |
 | 操作 | 環境檢查（含實際看圖測試）、資料夾批次執行、中間檔清理 |
+
+### 接手時先確認
+
+- 本機既有的 clone 若仍指向舊名稱，執行 `git remote set-url origin https://github.com/tsengeagle/video-perf-pipeline.git`。
+- 雲端工作階段的 repo 存取是綁定名稱的；以舊名稱建立的工作階段需要重新加入 `video-perf-pipeline` 才能推送或呼叫 GitHub API。
+- 工作目錄名稱若仍是 `vedio-perf-pipeline` 不影響執行，套件名稱是 `vpp`。
 
 ## 2. 背景與已定案決策
 
