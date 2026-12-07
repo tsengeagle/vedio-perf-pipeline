@@ -125,6 +125,44 @@ def test_review_can_use_its_own_model_without_redoing_the_cards(clip, server, tm
     assert "judge" in status(run_dir)[1]["gates"][3]["reason"]
 
 
+def test_review_can_check_the_text_against_the_evidence_frames(clip, server, tmp_path):  # noqa: F811
+    run_dir, cfg = full(clip, server, tmp_path)
+    before = load(run_dir, "review.json")
+    assert before["frames"] is False and all(r["images"] == 0 for r in server.requests if r["kind"] == "review")
+
+    seeing = make_cfg(server, review={"frames": True})
+    assert fingerprint(seeing) == fingerprint(cfg)
+    server.requests.clear()
+    server.script = [
+        lambda req: reply(json.dumps({"spatial_issues": [], "temporal_issues": []})),
+        lambda req: reply(json.dumps({
+            "spatial_issues": [{"beats": [1], "issue": "記錄寫 A 在左側，影格中 A 在右側"}],
+            "temporal_issues": [{"beats": [99], "issue": "不在本次的節拍"}],
+        })),
+    ]
+    record = textstages.review(run_dir, seeing, **QUIET)
+    text_call, frame_call = server.requests[0], server.requests[1]
+    assert text_call["images"] == 0 and "只檢查記錄本身" in text_call["system"]
+    assert 0 < frame_call["images"] <= 4 and "對照影格" in frame_call["system"]
+    labels = [p["text"] for p in frame_call["body"]["messages"][1]["content"][1:] if p["type"] == "text"]
+    assert labels[0].startswith("[Beat 1 | F") and frame_call["images"] == len(labels)
+    assert record["frames"] and record["frames_shown"] == sum(r["images"] for r in server.requests)
+    assert record["spatial_issues"] == [{"beats": [1], "issue": "記錄寫 A 在左側，影格中 A 在右側", "basis": "frames"}]
+    assert record["dropped"] == 1
+
+    by, result = status(run_dir)
+    assert by["G4"] == "FAIL" and "與畫面不符" in result["gates"][3]["reason"]
+    assert f"對照 {record['frames_shown']} 張證據影格" in result["gates"][4]["reason"]
+
+    # Evidence frames that are gone cannot be shown; the gate says how many beats went unchecked.
+    for png in (run_dir / "keyframes").glob("*.png"):
+        png.unlink()
+    (run_dir / "review.json").unlink()
+    server.script = []
+    record = textstages.review(run_dir, seeing, **QUIET)
+    assert record["frames_shown"] == 0 and record["beats_without_frames"] == len(load(run_dir, "observation.json")["beats"])
+
+
 def test_failed_review_blocks_rather_than_passes(clip, server, tmp_path):  # noqa: F811
     cfg = make_cfg(server)
     run_dir, _ = go(clip, cfg, tmp_path)

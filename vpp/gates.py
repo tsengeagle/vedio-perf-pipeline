@@ -98,10 +98,18 @@ def _with_review(rule_problems: list[str], review, why: str, field: str, beats: 
     if review is None:
         return BLOCKED, f"規則檢查通過；{why}"
     issues = review[field]
+    scope = ""
+    if review.get("frames"):
+        scope = f"，並對照 {review['frames_shown']} 張證據影格"
+        if review["beats_without_frames"]:
+            scope += f"（{review['beats_without_frames']} 個 beat 沒有影格可對照）"
     if issues:
-        shown = "；".join(f"Beat {'/'.join(map(str, i['beats']))}：{i['issue']}" for i in issues[:3])
-        return FAIL, f"模型審查（{review['model']}）指出 {len(issues)} 項矛盾：{shown}"
-    return PASS, f"規則檢查通過；模型審查（{review['model']}）對 {beats} 個 beat 未指出矛盾。審查為模型判斷，非人工確認"
+        shown = "；".join(
+            f"Beat {'/'.join(map(str, i['beats']))}{'（與畫面不符）' if i.get('basis') == 'frames' else ''}：{i['issue']}"
+            for i in issues[:3])
+        return FAIL, f"模型審查（{review['model']}{scope}）指出 {len(issues)} 項矛盾：{shown}"
+    return PASS, (f"規則檢查通過；模型審查（{review['model']}{scope}）對 {beats} 個 beat 未指出矛盾。"
+                  "審查為模型判斷，非人工確認")
 
 
 def _g4_rules(observation: dict) -> list[str]:

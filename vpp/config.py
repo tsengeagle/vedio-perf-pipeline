@@ -76,6 +76,9 @@ class CardsConfig(_Strict):
 class ReviewConfig(_Strict):
     # The consistency review behind G4 and G5; set this to have a different model check the observation.
     llm: Optional[LLMConfig] = None
+    # Also show the reviewer each beat's evidence frames and ask whether the text matches them.
+    # Needs a model that reads images.
+    frames: bool = False
 
 
 class PipelineConfig(_Strict):
