@@ -100,6 +100,22 @@ def test_unparseable_answer_is_retried(clip, server, tmp_path):
     assert load(run_dir, "windows/w0001.json")["attempts"] == 2
 
 
+def test_retry_tells_the_model_what_was_wrong_with_its_last_answer(clip, server, tmp_path):
+    not_a_list = json.dumps({"characters": [], "shot_cuts": [], "beats": "none"})
+    server.script = [lambda req: reply("sorry, here is prose instead"), lambda req: reply(not_a_list)]
+    go(clip, make_cfg(server), tmp_path)
+    first, second, third = (r["body"]["messages"] for r in server.requests[:3])
+    assert [m["role"] for m in first] == ["system", "user"]
+    # Second attempt: the same request, then the failed answer and the reason it failed.
+    assert second[:2] == first and [m["role"] for m in second[2:]] == ["assistant", "user"]
+    assert second[2]["content"] == "sorry, here is prose instead"
+    assert "未通過檢查" in second[3]["content"] and "重新輸出完整的 JSON" in second[3]["content"]
+    # Third attempt: only the latest failure is carried, named by field, without pydantic's noise.
+    assert len(third) == 4 and third[2]["content"] == not_a_list
+    assert "- beats: " in third[3]["content"] and "pydantic.dev" not in third[3]["content"]
+    assert "prose" not in json.dumps(third[2:], ensure_ascii=False)
+
+
 def test_answer_that_never_parses_is_invalid_and_keeps_raw_text(clip, server, tmp_path):
     server.script = [lambda req: reply("no json")] * 3
     run_dir, health = go(clip, make_cfg(server), tmp_path)
