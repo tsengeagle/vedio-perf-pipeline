@@ -4,13 +4,14 @@
 
 - 交接與設計說明：[`docs/HANDOVER.md`](docs/HANDOVER.md)
 - Golden set 與評測：[`golden/README.md`](golden/README.md)
+- 術語表：[`docs/GLOSSARY.md`](docs/GLOSSARY.md)
 - 原始需求：[`dual-mode-prompt.md`](dual-mode-prompt.md)（`規劃.md`、`討論.md` 為早期草稿，僅供追溯）
 
 ## 驗證狀態
 
 | 項目 | 狀態 |
 |---|---|
-| 單元與整合測試（140 個） | 三個平台的 CI 通過 |
+| 單元與整合測試（156 個） | 三個平台的 CI 通過 |
 | ffmpeg 抽幀、關鍵幀、場景偵測、靜音偵測 | 以真實 ffmpeg 對合成影片測試 |
 | 模型相關流程 | 只對假的 OpenAI 相容伺服器測試 |
 | 真實 VLM 的輸出品質與 JSON 穩定度 | 未驗證 |
@@ -121,7 +122,8 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `vpp review RUN --config C` | 空間與時間一致性的模型審查（供 G4、G5）；`review.frames` 開啟時也對照證據影格 |
 | `vpp gates RUN` | 重算 G1–G7 總表 |
 | `vpp clean RUN` | 刪除可重新產生的中間檔（縮圖、`audio.wav`）；檢查點、證據幀與報告保留，仍可續跑 |
-| `vpp sheet VIDEO [--fps 2]` | 帶影格 ID 與時間碼的 HTML 縮圖總表（標註用） |
+| `vpp sheet VIDEO [--fps 2]` | 帶影格 ID 與時間碼的 HTML 縮圖總表 |
+| `vpp annotate VIDEO [--golden FILE] [--threshold 0.3]` | 標註頁：邊看影片邊確認剪接點、標 beat，直接存成 golden 標註檔 |
 | `vpp golden check [DIR]` | 檢查 golden set 清單、標註與覆核檔 |
 | `vpp eval score --golden G --pred P --out DIR [--reviews R]` | 對照標註評分 |
 | `vpp eval batch [DIR] --config C --out DIR` | 對 golden set 中本機有的影片逐支執行、評分並彙總 |

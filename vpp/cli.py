@@ -16,6 +16,7 @@ from pathlib import Path
 from . import audio, cards, gates, golden, humanreview, llm, media, pipeline, scoring, store, textstages
 from .config import load_config
 from .parsing import ParseError, extract_json
+from .annotate import build_page
 from .sheet import build_sheet
 
 
@@ -325,6 +326,12 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("video")
     s.add_argument("--fps", type=float, default=2.0)
     s.add_argument("--out", default=None, help="default: <video name>_sheet next to the video")
+    a = sub.add_parser("annotate", help="HTML page for writing a golden annotation while watching the video")
+    a.add_argument("video")
+    a.add_argument("--golden", default=None, help="annotation file to continue from and save to; "
+                   "default: golden/<video name>.yaml")
+    a.add_argument("--out", default=None, help="default: <video name>_annotate next to the video")
+    a.add_argument("--threshold", type=float, default=0.3, help="scene change score for the suggested cuts")
     g = sub.add_parser("golden", help="golden set tools").add_subparsers(dest="sub", required=True)
     g.add_parser("check", help="validate manifest and annotations").add_argument("dir", nargs="?", default="golden")
     e = sub.add_parser("eval", help="score output against the golden set").add_subparsers(dest="sub", required=True)
@@ -394,6 +401,16 @@ def main(argv: list[str] | None = None) -> int:
             video = Path(args.video)
             out = Path(args.out) if args.out else video.with_name(video.stem + "_sheet")
             print(f"written: {build_sheet(video, out, args.fps)}")
+            return 0
+        if args.cmd == "annotate":
+            video = Path(args.video)
+            golden_path = Path(args.golden) if args.golden else Path("golden") / f"{video.stem}.yaml"
+            out = Path(args.out) if args.out else video.with_name(video.stem + "_annotate")
+            page, notes = build_page(video, out, golden_path.stem, golden_path, args.threshold)
+            for note in notes:
+                print(f"note: {note}")
+            print(f"written: {page}")
+            print(f"open it in a browser, then save the result as {golden_path.resolve()}")
             return 0
         if args.cmd == "golden":
             return golden_check(args.dir)

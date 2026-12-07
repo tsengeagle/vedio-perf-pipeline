@@ -101,6 +101,7 @@ flowchart TD
 | `textstages.py` | 短文與一致性審查 | 網路、檔案 |
 | `gates.py` | G1–G7 與 DoD；只讀執行目錄 | 檔案 |
 | `golden.py`、`humanreview.py`、`sheet.py` | golden set 校驗、人工覆核檔、縮圖總表 | 檔案 |
+| `annotate.py`、`annotate.html` | 標註頁：單一 HTML 檔，內嵌影片位址、偵測到的剪接點與既有標註；存檔在瀏覽器端完成，沒有伺服器 | 檔案 |
 | `report.py` | 報告輸出 | 純 |
 | `cli.py` | 指令列 | |
 | `prompts/` | 提示詞；`modes/` 下是兩種模式的差異段落 | |
@@ -123,7 +124,7 @@ flowchart TD
 | 層級 | 方式 | 位置 |
 |---|---|---|
 | 純函式 | 直接單元測試 | `test_config`、`test_planning`、`test_timeline`、`test_parsing`、`test_keyframes`、`test_scoring`、`test_humanreview`、`test_golden` |
-| 媒體 | 真實 ffmpeg 對 lavfi 合成影片 | `test_media`、`test_sheet`、`test_scenes` |
+| 媒體 | 真實 ffmpeg 對 lavfi 合成影片 | `test_media`、`test_sheet`、`test_scenes`、`test_annotate` |
 | 媒體 | 靜音偵測（真實 ffmpeg 對合成音訊） | `test_extras` |
 | 流程 | 假的 OpenAI 相容伺服器（`tests/fake_llm.py`），可排程每次回覆 | `test_pipeline`、`test_cards`、`test_gates`、`test_cli`、`test_doctor`、`test_split_and_batch`、`test_extras` |
 
@@ -248,7 +249,9 @@ audio:
 
 ### 9.3 建立 golden set
 
-三支 SFW 短片：單鏡雙人接觸、含剪接的對戲、超過 5 分鐘的長片。流程見 `golden/README.md`（`vpp sheet` 產生縮圖總表 → 填標註 → `vpp golden check`）。
+三支 SFW 短片：單鏡雙人接觸、含剪接的對戲、超過 5 分鐘的長片。流程見 `golden/README.md`（`vpp annotate` 產生標註頁 → 邊看影片邊標、存成標註檔 → `vpp golden check`）。用語見 `docs/GLOSSARY.md`。
+
+標註頁的 JavaScript 沒有自動化測試，只有人工在 Chrome 實測；Python 測試涵蓋頁面內嵌的資料與存檔格式。改動 `annotate.html` 後要在瀏覽器手動走一遍。
 
 ### 9.4 取得基準
 

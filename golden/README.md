@@ -4,13 +4,23 @@
 
 ## 步驟
 
-1. 產生縮圖總表，對著影格 ID 與時間碼填標註：
+1. 產生標註頁，邊看影片邊標：
 
    ```bash
-   vpp sheet /path/to/clip01.mp4 --fps 2
+   vpp annotate /path/to/clip01.mp4
    ```
 
-   用瀏覽器開啟輸出的 `clip01_sheet/index.html`。
+   用瀏覽器開啟輸出的 `clip01_annotate/index.html`（Chrome 或 Edge）。
+
+   - 右邊先確認程式偵測到的剪接點：按「跳到」會停在新鏡頭第一格，再按「是」或「不是」。漏掉的，停在新鏡頭第一格按 `C`。
+   - 從頭播放。看到一個動作或反應的轉折開始時按 `B`，結束時按 `E`，接著選誰先動、勾類型、寫一句話描述。
+   - 按「儲存」（`Ctrl+S`），存成本目錄的 `clip01.yaml`。第一次會問位置，之後直接覆寫。
+   - 進度會自動記在瀏覽器裡。已有的 `clip01.yaml` 會被讀進來接著改，所以標註可以分次做、事後修。
+   - 時間抓到大約的秒數即可，容許誤差見下方「評分」。頁面內的「操作說明與快速鍵」列出所有按鍵。
+   - 影片要是瀏覽器能播放的格式（H.264 的 mp4 最保險）。
+   - 標註檔預設對應 `golden/<影片檔名>.yaml`，從 repo 根目錄執行；要指定別的檔案用 `--golden`。
+
+   用語（beat、剪接點、景別等）見 [`docs/GLOSSARY.md`](../docs/GLOSSARY.md)。只想快速瀏覽整支影片時，可用 `vpp sheet /path/to/clip01.mp4 --fps 2` 產生縮圖總表。
 
 2. 在 `manifest.yaml` 登記影片（`path` 與 `url` 擇一）：
 
