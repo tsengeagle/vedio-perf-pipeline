@@ -213,3 +213,17 @@ def test_cli_run_and_score_end_to_end(clip, server, tmp_path, capsys):
     cfg_path.write_text(json.dumps(make_cfg(server, llm={"model": "strict"}).model_dump()), encoding="utf-8")
     assert main(["run", str(clip), "--config", str(cfg_path), "--out", str(tmp_path / "o")]) == 2
     server.behaviour = default_behaviour
+
+
+def test_merge_beats_only_treats_beats_inside_the_overlap_as_repeats():
+    from vpp.assemble import merge_beats
+
+    def beat(start, window, window_end, initiator="A"):
+        return {"start": start, "window": window, "window_end": window_end, "initiator": initiator}
+
+    # Window 1 covers up to 10.0s. A window-2 beat at 10.0s is in the overlap; one at 10.5s is not.
+    kept = merge_beats([beat(9.5, 1, 10.0), beat(10.0, 2, 20.0), beat(10.5, 2, 20.0)])
+    assert [b["start"] for b in kept] == [9.5, 10.5]
+    # Different initiators are different beats even in the overlap.
+    kept = merge_beats([beat(9.5, 1, 10.0), beat(10.0, 2, 20.0, initiator="B")])
+    assert len(kept) == 2

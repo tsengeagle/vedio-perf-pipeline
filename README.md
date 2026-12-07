@@ -10,7 +10,7 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 單元與整合測試（126 個） | 三個平台的 CI 通過 |
+| 單元與整合測試（134 個） | 三個平台的 CI 通過 |
 | ffmpeg 抽幀、關鍵幀、場景偵測 | 以真實 ffmpeg 對合成影片測試 |
 | 模型相關流程 | 只對假的 OpenAI 相容伺服器測試 |
 | 真實 VLM 的輸出品質與 JSON 穩定度 | 未驗證 |
@@ -72,7 +72,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | 現象 | 處理 |
 |---|---|
 | 區間全部 FAILED，原因含 HTTP 400 | 後端不接受結構化輸出，設定 `llm.response_format: "none"` |
-| TRUNCATED 或 INVALID 偏多 | 調低 `llm.max_frames_per_call`（例如 8），或調高 `llm.max_tokens` |
+| `health.json` 的 `windows_split` 偏高，或 INVALID 偏多 | 調低 `llm.max_frames_per_call`（例如 8），或調高 `llm.max_tokens` |
 | 剪接點誤判多 / 漏判多 | 調高 / 調低 `sampling.scene_threshold` |
 | 找不到 faster-whisper | `pip install -e ".[audio]"`，或設定 `audio.enabled: false` |
 
@@ -90,7 +90,8 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `vpp sheet VIDEO [--fps 2]` | 帶影格 ID 與時間碼的 HTML 縮圖總表（標註用） |
 | `vpp golden check [DIR]` | 檢查 golden set 清單、標註與覆核檔 |
 | `vpp eval score --golden G --pred P --out DIR [--reviews R]` | 對照標註評分 |
-| `vpp eval compare A.json B.json` | 比較兩次評分 |
+| `vpp eval batch [DIR] --config C --out DIR` | 對 golden set 中本機有的影片逐支執行、評分並彙總 |
+| `vpp eval compare A.json B.json` | 比較兩次評分（單支的 `metrics.json` 或批次的 `summary.json`） |
 
 結束碼：
 
@@ -155,7 +156,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 |---|---|---|
 | OK | 回覆通過解析與校驗 | |
 | BLOCKED | 後端回報拒答或內容過濾 | 只記錄，不改寫重送 |
-| TRUNCATED | 輸出達到 `max_tokens` | 調高 `max_tokens` 或調低 `max_frames_per_call` |
+| TRUNCATED | 輸出達到 `max_tokens` | 觀察階段會自動把該區間切成兩半重試（最多切兩層，少於 4 張影格不切）；仍失敗才標此狀態，此時調高 `max_tokens` 或調低 `max_frames_per_call` |
 | INVALID | 重試後仍無法解析成約定格式 | 檢查點內保留原始回覆 |
 | FAILED | 連線或 HTTP 錯誤 | 訊息含後端回傳內容 |
 

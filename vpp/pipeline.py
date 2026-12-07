@@ -84,12 +84,62 @@ def ask_json(cfg, system: str, user_text: str, images, model_cls, backoff: float
     return {"status": llm.INVALID, "detail": detail, "raw": raw, "attempts": attempts, "usage": usage}
 
 
+MAX_SPLIT_DEPTH = 2
+MIN_FRAMES_TO_SPLIT = 4
+
+
+def _merge_halves(first: Observation, second: Observation, shared: str) -> Observation:
+    """Join two half-window observations that overlap by one frame."""
+    starts = {b.start_frame.strip().upper() for b in first.beats}
+    later = [
+        b for b in second.beats
+        if not (b.start_frame.strip().upper() == shared and shared in starts)  # reported by both halves
+    ]
+    return Observation(
+        characters=first.characters or second.characters,
+        setting=first.setting or second.setting,
+        shot_cuts=first.shot_cuts + second.shot_cuts,
+        beats=first.beats + later,
+        summary=second.summary or first.summary,
+    )
+
+
+def _observe(cfg, system: str, make_text, frames: dict[str, float], paths: dict, previous: str,
+             backoff: float, depth: int = 0) -> dict:
+    """Observe a set of frames. A truncated answer is retried as two halves with fewer frames each."""
+    answer = ask_json(cfg, system, make_text(frames, previous), _labels(frames, paths), Observation, backoff)
+    answer["splits"] = 1
+    if answer["status"] != llm.TRUNCATED or len(frames) < MIN_FRAMES_TO_SPLIT or depth >= MAX_SPLIT_DEPTH:
+        return answer
+    ids = list(frames)
+    mid = len(ids) // 2
+    halves = []
+    for part in (ids[: mid + 1], ids[mid:]):
+        carried = halves[0]["value"].summary if halves else previous
+        half = _observe(cfg, system, make_text, {f: frames[f] for f in part}, paths, carried or previous,
+                        backoff, depth + 1)
+        halves.append(half)
+        if half["status"] != llm.OK:
+            break
+    merged = {
+        "attempts": answer["attempts"] + sum(h["attempts"] for h in halves),
+        "usage": {k: answer["usage"][k] + sum(h["usage"][k] for h in halves) for k in answer["usage"]},
+        "splits": sum(h["splits"] for h in halves),
+        "raw": "\n\n".join(h["raw"] for h in halves),
+    }
+    failed = next((h for h in halves if h["status"] != llm.OK), None)
+    if failed is not None:
+        return {**merged, "status": failed["status"], "detail": f"after splitting: {failed['detail']}"}
+    value = _merge_halves(halves[0]["value"], halves[1]["value"], ids[mid])
+    return {**merged, "status": llm.OK, "detail": "", "value": value}
+
+
 def _read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
 def _labels(frames: dict[str, float], paths: dict[str, Path]) -> list[tuple[str, Path]]:
-    return [(f"[{fid} | {frames[fid]:.2f}s]", paths[fid]) for fid in paths]
+    return [(f"[{fid} | {ts:.2f}s]", paths[fid]) for fid, ts in frames.items() if fid in paths]
 
 
 def _audio_timeline(video, info, cfg, run_dir: Path, transcriber: Optional[Transcriber]):
@@ -161,6 +211,9 @@ def _user_text(
     timeline: list, audio_status: str,
 ) -> str:
     iv = window.interval
+    stamps = list(frames.values())
+    if stamps and len(frames) < len(window.frames):  # a half of a split window
+        iv = Interval(max(iv.start, stamps[0]), min(iv.end, round(stamps[-1] + 1.0 / window.fps, 3)), iv.reason, iv.tier)
     lines = [f"## 分析區間：{iv.start:.2f}s 至 {iv.end:.2f}s"]
     if iv.reason:
         lines.append(f"定位原因：{iv.reason}")
@@ -222,14 +275,17 @@ def run(
                 video, run_dir / "frames" / f"w{window.n:04d}", window.frames, cfg.sampling.vlm_image_max_width
             )
             frames = {fid: window.frames[fid] for fid in paths}
-            text = _user_text(window, frames, detected, characters, previous, timeline, audio_status)
-            answer = ask_json(cfg.llm, prompts["observe"], text, _labels(frames, paths), Observation, backoff)
+            make_text = lambda part, prev: _user_text(  # noqa: E731
+                window, part, detected, characters, prev, timeline, audio_status)
+            call_started = time.monotonic()
+            answer = _observe(cfg.llm, prompts["observe"], make_text, frames, paths, previous, backoff)
             stats["llm_calls"] += answer["attempts"]
             for key in ("prompt_tokens", "completion_tokens"):
                 stats[key] += answer["usage"][key]
             record = {
                 "n": window.n, "start": iv.start, "end": iv.end, "tier": iv.tier, "fps": window.fps,
                 "status": answer["status"], "detail": answer["detail"], "attempts": answer["attempts"],
+                "splits": answer["splits"], "elapsed": round(time.monotonic() - call_started, 3),
                 "frames": frames, "raw": answer["raw"],
                 "observation": answer["value"].model_dump() if answer["status"] == llm.OK else None,
             }
@@ -286,7 +342,10 @@ def run(
         "coverage_ok": max(0.0, 1.0 - uncovered / info.duration),
         "fine_seconds": sum(iv.end - iv.start for iv in plan if iv.tier == "fine"),
         "coarse_seconds": sum(iv.end - iv.start for iv in plan if iv.tier == "coarse"),
-        "answer_retries": sum(r["attempts"] - 1 for r in records),
+        "answer_retries": sum(r["attempts"] - r.get("splits", 1) - (r.get("splits", 1) > 1) for r in records),
+        "windows_split": sum(r.get("splits", 1) > 1 for r in records),
+        # Model time summed over all windows, including ones finished in earlier invocations.
+        "model_seconds": round(sum(r.get("elapsed", 0.0) for r in records), 3),
         "rejected_references": rejected,
         "beats": len(beats),
         "keyframes_written": written,

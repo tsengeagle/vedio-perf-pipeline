@@ -187,18 +187,29 @@ def _relative(target: Path, start: Path) -> str:
         return target.resolve().as_posix()
 
 
-def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str | None) -> int:
-    ann = golden.load_annotation(Path(golden_path))
-    pred = json.loads(Path(pred_path).read_text(encoding="utf-8"))
+def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None) -> dict:
+    pred = json.loads(pred_path.read_text(encoding="utf-8"))
     metrics = scoring.score(pred, ann.model_dump())
-    run_dir, out = Path(pred_path).parent, Path(out_dir)
+    run_dir = pred_path.parent
+    health, source = run_dir / "health.json", run_dir / "source.json"
+    if health.is_file() and source.is_file():
+        metrics.update(scoring.health_metrics(
+            json.loads(health.read_text(encoding="utf-8")),
+            json.loads(source.read_text(encoding="utf-8"))["duration"],
+        ))
     if reviews_path:
-        reviews = humanreview.load(Path(reviews_path), ann.video)
-        base = _relative(run_dir, Path(reviews_path).parent)
-        metrics.update(humanreview.sync(reviews, metrics["pairs"], base))
-        humanreview.save(Path(reviews_path), reviews)
+        reviews = humanreview.load(reviews_path, ann.video)
+        metrics.update(humanreview.sync(reviews, metrics["pairs"], _relative(run_dir, reviews_path.parent)))
+        humanreview.save(reviews_path, reviews)
     store.write_json(out / "metrics.json", metrics)
     store.write_text(out / "eval_report.md", scoring.render_report(ann.video, metrics, _relative(run_dir, out)))
+    return metrics
+
+
+def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str | None) -> int:
+    ann = golden.load_annotation(Path(golden_path))
+    out = Path(out_dir)
+    metrics = _score_one(ann, Path(pred_path), out, Path(reviews_path) if reviews_path else None)
     for metric in scoring.DIRECTION:
         value = metrics.get(metric)
         print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
@@ -207,6 +218,49 @@ def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str
               f"{metrics['description_pending']} pending in {reviews_path}")
     print(f"written: {out / 'eval_report.md'}")
     return 0
+
+
+def eval_batch(golden_dir: str, config_path: str, out_dir: str) -> int:
+    """Run and score every golden video that is available on this machine."""
+    root, out = Path(golden_dir), Path(out_dir)
+    cfg = load_config(config_path)
+    manifest = golden.load_manifest(root / "manifest.yaml")
+    rows, scored = [], []
+    for entry in manifest.videos:
+        row = {"video": entry.id, "status": "scored", "detail": ""}
+        rows.append(row)
+        ann_path = root / f"{entry.id}.yaml"
+        video = Path(entry.path).expanduser() if entry.path else None
+        if not ann_path.is_file():
+            row.update(status="skipped", detail="no annotation file")
+            continue
+        if video is None or not video.is_file():
+            row.update(status="skipped", detail="video not available locally")
+            continue
+        try:
+            ann = golden.load_annotation(ann_path)
+            if entry.sha256 and store.sha256_file(video) != entry.sha256:
+                raise ValueError("sha256 does not match manifest")
+            run_dir, health = pipeline.run(video, cfg, out / "runs" / entry.id)
+            metrics = _score_one(ann, run_dir / "observation.json", out / entry.id,
+                                 root / "reviews" / f"{entry.id}.yaml")
+        except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
+            row.update(status="error", detail=str(exc))
+            continue
+        row["detail"] = "" if health["complete"] else f"incomplete run: {health['windows_by_status']}"
+        row["metrics"] = {m: metrics.get(m) for m in scoring.DIRECTION}
+        row["report"] = f"{entry.id}/eval_report.md"
+        scored.append(row["metrics"])
+    summary = {
+        "model": cfg.llm.model, "prompt_mode": cfg.prompt_mode,
+        "videos": rows, "aggregate": scoring.aggregate(scored),
+    }
+    store.write_json(out / "summary.json", summary)
+    store.write_text(out / "summary.md", scoring.render_summary(summary))
+    for row in rows:
+        print(f"[{row['status']}] {row['video']} {row['detail']}".rstrip())
+    print(f"written: {out / 'summary.md'}")
+    return 0 if scored and all(r["status"] != "error" for r in rows) else 2
 
 
 def eval_compare(before: str, after: str) -> int:
@@ -259,6 +313,10 @@ def _parser() -> argparse.ArgumentParser:
     es.add_argument("--pred", required=True)
     es.add_argument("--out", required=True)
     es.add_argument("--reviews", default=None, help="human review file to read verdicts from and queue new items in")
+    eb = e.add_parser("batch", help="run and score every golden video available on this machine")
+    eb.add_argument("dir", nargs="?", default="golden")
+    eb.add_argument("--config", default="config.yaml")
+    eb.add_argument("--out", required=True)
     ec = e.add_parser("compare")
     ec.add_argument("before")
     ec.add_argument("after")
@@ -308,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "golden":
             return golden_check(args.dir)
+        if args.sub == "batch":
+            return eval_batch(args.dir, args.config, args.out)
         if args.sub == "score":
             return eval_score(args.golden, args.pred, args.out, args.reviews)
         return eval_compare(args.before, args.after)

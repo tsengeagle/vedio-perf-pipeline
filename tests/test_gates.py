@@ -127,7 +127,7 @@ def test_blocked_window_blocks_g2_and_other_failures_fail_it(clip, server, tmp_p
     server.script = [lambda req: reply("", finish="content_filter")]
     run_dir, _ = go(clip, make_cfg(server), tmp_path)
     assert status(run_dir)[0]["G2"] == "BLOCKED"
-    server.script = [lambda req: reply("x", finish="length")]
+    server.behaviour = lambda req: reply("x", finish="length")  # truncated even after splitting
     run_dir, _ = go(clip, make_cfg(server, llm={"model": "m2"}), tmp_path)
     assert status(run_dir)[0]["G2"] == "FAIL"
 

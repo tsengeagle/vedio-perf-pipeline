@@ -58,6 +58,29 @@ vpp eval compare <舊>/metrics.json <新>/metrics.json
 
 | `description_correct_rate` | 人工覆核為 correct 的比例（只計已覆核的筆數） |
 
+## 批次評測
+
+```bash
+vpp eval batch golden --config config.yaml --out eval/2026-12-07-baseline
+vpp eval compare eval/<舊>/summary.json eval/<新>/summary.json
+```
+
+- 逐支處理 `manifest.yaml` 中本機找得到、且有標註檔的影片；其餘標為 skipped。
+- 每支影片的執行目錄在 `<out>/runs/<id>/`，評分在 `<out>/<id>/`，覆核檔固定為 `golden/reviews/<id>.yaml`。
+- `summary.md` 是每支影片一列加上彙總列；次數類指標加總，其餘取有值影片的平均。
+- 設定沒變時會沿用既有的執行結果；想沿用舊結果做新的評分，把舊的 `runs/` 複製到新的輸出目錄即可。
+- 結束碼 0 表示至少一支完成評分且沒有錯誤。
+
+管線健康度指標（單支與批次都會產出）：
+
+| 指標 | 定義 |
+|---|---|
+| `window_ok_rate` | 分析成功的區間比例 |
+| `coverage_ok` | 成功分析涵蓋的片長比例 |
+| `answer_retries` | 因回覆無法解析而重試的次數，越低越好 |
+| `rejected_references` | 模型引用了沒看過的影格而被拒絕的次數，越低越好 |
+| `model_seconds_per_video_minute` | 每分鐘影片花在觀察階段模型呼叫的秒數，越低越好 |
+
 ## 人工覆核
 
 描述是否正確無法自動評分，由人逐筆判定。覆核檔放在 `golden/reviews/<id>.yaml`，進 repo。

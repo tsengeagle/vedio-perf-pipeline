@@ -16,7 +16,41 @@ DIRECTION = {
     "beat_start_mae": False,
     "initiator_accuracy": True,
     "description_correct_rate": True,
+    "window_ok_rate": True,
+    "coverage_ok": True,
+    "answer_retries": False,
+    "rejected_references": False,
+    "model_seconds_per_video_minute": False,
 }
+# Summed across videos when aggregating; everything else is averaged.
+_COUNTS = {"answer_retries", "rejected_references"}
+
+
+def health_metrics(health: dict, duration: float) -> dict:
+    """Pipeline health in the same flat shape as the accuracy metrics, so runs can be compared."""
+    total = health["windows_total"]
+    seconds = health.get("model_seconds")
+    return {
+        "window_ok_rate": health["windows_by_status"].get("OK", 0) / total if total else None,
+        "coverage_ok": health["coverage_ok"],
+        "answer_retries": health["answer_retries"],
+        "rejected_references": health["rejected_references"],
+        "model_seconds_per_video_minute": seconds / (duration / 60.0) if seconds and duration else None,
+    }
+
+
+def aggregate(per_video: list[dict]) -> dict:
+    """One row for a whole golden set: counts are summed, rates are averaged over videos that have them."""
+    out: dict = {}
+    for metric in DIRECTION:
+        values = [m[metric] for m in per_video if m.get(metric) is not None]
+        if not values:
+            out[metric] = None
+        elif metric in _COUNTS:
+            out[metric] = sum(values)
+        else:
+            out[metric] = sum(values) / len(values)
+    return out
 
 
 def match_times(pred: list[float], gold: list[float], tol: float) -> list[tuple[int, int]]:
@@ -93,6 +127,8 @@ def score(pred: dict, gold: dict) -> dict:
 
 
 def compare(before: dict, after: dict) -> list[dict]:
+    # A batch summary keeps its comparable numbers under "aggregate".
+    before, after = before.get("aggregate", before), after.get("aggregate", after)
     rows = []
     for metric, higher_is_better in DIRECTION.items():
         a, b = before.get(metric), after.get(metric)
@@ -144,4 +180,23 @@ def render_report(video: str, metrics: dict, image_base: str = "") -> str:
 def render_compare(rows: list[dict]) -> str:
     lines = ["| metric | before | after | verdict |", "|---|---|---|---|"]
     lines += [f"| {r['metric']} | {_fmt(r['before'])} | {_fmt(r['after'])} | {r['verdict']} |" for r in rows]
+    return "\n".join(lines) + "\n"
+
+
+def render_summary(summary: dict) -> str:
+    metrics = list(DIRECTION)
+    lines = [
+        f"# Golden set summary（{summary['model']}，{summary['prompt_mode']}）", "",
+        "| video | status | " + " | ".join(metrics) + " |",
+        "|---|---|" + "---|" * len(metrics),
+    ]
+    for row in summary["videos"]:
+        if "metrics" in row:
+            name = f"[{row['video']}]({row['report']})"
+            status = row["status"] + (f"（{row['detail']}）" if row["detail"] else "")
+            lines.append(f"| {name} | {status} | " + " | ".join(_fmt(row["metrics"][m]) for m in metrics) + " |")
+        else:
+            lines.append(f"| {row['video']} | {row['status']}：{row['detail']} |" + " |" * len(metrics))
+    lines.append("| **aggregate** | | " + " | ".join(_fmt(summary["aggregate"][m]) for m in metrics) + " |")
+    lines += ["", "次數類指標（answer_retries、rejected_references）為加總，其餘為有值影片的平均。"]
     return "\n".join(lines) + "\n"

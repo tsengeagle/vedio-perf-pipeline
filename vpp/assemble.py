@@ -36,6 +36,7 @@ def resolve_observation(obs: Observation, frames: dict[str, float], fps: float, 
             "desc": beat.desc,
             "camera": beat.camera,
             "window": window,
+            "window_end": max(frames.values()),
             "keyframes": [
                 {"frame": k.frame, "time": k.time, "role": k.role, "desc": k.desc} for k in keyframes
             ],
@@ -50,11 +51,16 @@ def resolve_observation(obs: Observation, frames: dict[str, float], fps: float, 
 
 
 def merge_beats(beats: list[dict]) -> list[dict]:
-    """Drop a beat re-reported by the next window in the overlap region."""
+    """Drop a beat re-reported by a later window.
+
+    Only a beat that starts inside the earlier window's time span can be a repeat;
+    beats on either side of a boundary without overlap are always kept.
+    """
     kept: list[dict] = []
     for beat in sorted(beats, key=lambda b: (b["start"], b["window"])):
         duplicate = any(
             k["window"] != beat["window"]
+            and beat["start"] <= k.get("window_end", beat["start"])
             and abs(k["start"] - beat["start"]) <= BEAT_DEDUPE_SECONDS
             and (k["initiator"] == beat["initiator"] or None in (k["initiator"], beat["initiator"]))
             for k in kept
