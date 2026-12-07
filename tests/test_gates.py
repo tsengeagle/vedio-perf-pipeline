@@ -153,15 +153,21 @@ def test_rule_checks_catch_beats_across_cuts_and_unknown_initiators(clip, server
 def test_card_problems_surface_in_g6_and_g7(clip, server, tmp_path):  # noqa: F811
     cfg = make_cfg(server)
     run_dir, _ = go(clip, cfg, tmp_path)
-    vague = good_card("")
-    for item in vague["acceptance"]:
-        item["time_range"] = ""
-    server.script = [lambda req: reply(json.dumps(vague)), lambda req: reply("", finish="content_filter")]
+    unknown = good_card("F9999")  # names frames, but none the beat has: accepted, then all dropped
+    server.script = [lambda req: reply(json.dumps(unknown)), lambda req: reply("", finish="content_filter")]
     cards.generate(run_dir, cfg, **QUIET)
     by, result = status(run_dir)
     assert by["G6"] == "BLOCKED" and by["G7"] == "FAIL"
-    reason = result["gates"][6]["reason"]
-    assert "缺核對時間範圍" in reason and "沒有任何驗收條件對應到原片證據幀" in reason
+    assert "沒有任何驗收條件對應到原片證據幀" in result["gates"][6]["reason"]
+
+    # A card saved by an earlier version may lack time ranges; the gate still reports it.
+    path = run_dir / "cards" / "card_001.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    for item in record["acceptance"]:
+        item["time_range"] = ""
+    path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    by, result = status(run_dir)
+    assert by["G7"] == "FAIL" and "缺核對時間範圍" in result["gates"][6]["reason"]
     assert result["deliverables"]["cards/"] is False
 
 

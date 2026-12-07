@@ -147,3 +147,49 @@ def test_cli_run_with_cards_and_cards_command(clip, server, tmp_path):  # noqa: 
     assert main(["cards", str(run_dir), "--config", str(cfg_path)]) == 0
     assert len(server.requests) == calls
     assert main(["cards", str(tmp_path / "missing"), "--config", str(cfg_path)]) == 1
+
+
+def test_evidence_lists_keep_only_frames_the_beat_has():
+    known = {"F0074", "F0080"}
+    assert cards.known_evidence("F0074", known) == ("F0074", 0)
+    assert cards.known_evidence("f0074, F0080", known) == ("F0074, F0080", 0)  # several IDs in one field
+    assert cards.known_evidence("F0074、F9999 F0074", known) == ("F0074", 1)   # unknown dropped, repeats merged
+    assert cards.known_evidence("可引用的證據幀中的影格 ID", known) == ("", 1)     # placeholder text, no ID
+    assert cards.known_evidence("", known) == ("", 0)
+
+
+def test_answers_that_cannot_be_verified_are_rejected_before_they_are_saved():
+    cards.CardAnswer.model_validate(good_card())
+    no_evidence = good_card()
+    for item in no_evidence["acceptance"]:
+        item["evidence"] = ""
+    with pytest.raises(ValidationError, match="evidence frame ID"):
+        cards.CardAnswer.model_validate(no_evidence)
+    no_range = good_card()
+    no_range["acceptance"][1]["time_range"] = " "
+    with pytest.raises(ValidationError, match="time_range"):
+        cards.CardAnswer.model_validate(no_range)
+    cards.Card.model_validate(no_evidence)  # a stored card may lose its evidence when unknown frames are dropped
+
+
+def test_card_without_evidence_is_retried_and_multi_frame_evidence_is_kept(clip, server, tmp_path):  # noqa: F811
+    cfg = make_cfg(server)
+    run_dir, _ = go(clip, cfg, tmp_path)
+    frames = [k["frame"] for k in load(run_dir, "observation.json")["beats"][0]["keyframes"]]
+
+    def without_evidence(req):
+        card = good_card()
+        for item in card["acceptance"]:
+            item["evidence"] = ""
+        return reply(json.dumps(card))
+
+    def with_list(req):
+        return reply(json.dumps(good_card(f"{frames[0]}, F9999")))
+
+    server.script = [without_evidence, with_list]
+    health = make(run_dir, cfg)
+    first = load(run_dir, "cards/card_001.json")
+    assert first["status"] == "OK" and first["attempts"] == 2
+    assert first["acceptance"][0]["evidence"] == frames[0]
+    assert first["dropped_evidence"] == 2  # F9999 from the list, F9999 in the third item
+    assert health["answer_retries"] == 1
