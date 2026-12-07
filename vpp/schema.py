@@ -23,6 +23,7 @@ class ObservedBeat(_Lenient):
     initiator: Optional[str] = None
     tags: list[str] = []
     desc: str = ""
+    camera: str = ""
     keyframes: list[Any] = []  # validated separately so one bad entry does not sink the beat
 
     @field_validator("tags", mode="before")
@@ -38,6 +39,7 @@ class ObservedBeat(_Lenient):
 
 class Observation(_Lenient):
     characters: list[Character] = []
+    setting: str = ""
     shot_cuts: list[str] = []
     beats: list[ObservedBeat] = []
     summary: str = ""

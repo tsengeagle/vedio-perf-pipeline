@@ -16,14 +16,14 @@
 
 ## 現況
 
-觀察階段的主流程已可執行：取樣、呼叫 VLM、依影格 ID 擷取原片關鍵幀、輸出報告與可評分的 JSON。
+觀察階段與生成卡階段已可執行：取樣、呼叫 VLM、依影格 ID 擷取原片關鍵幀、輸出報告與可評分的 JSON，再把每個 beat 轉成可獨立使用的英文 Video Prompt。
 
 | 狀態 | 項目 |
 |---|---|
-| 已用假的 OpenAI 相容伺服器做整合測試 | 切分、續跑、重試、BLOCKED / TRUNCATED / INVALID / FAILED 標記、兩階段取樣、評分 |
+| 已用假的 OpenAI 相容伺服器做整合測試 | 切分、續跑、重試、BLOCKED / TRUNCATED / INVALID / FAILED 標記、兩階段取樣、評分、生成卡 |
 | 尚未用真實模型驗證 | 任何 VLM 的實際輸出品質、`response_format` 在 Ollama / LM Studio 上的相容性 |
 | 尚未執行過 | `vpp/audio.py`（faster-whisper）；測試以注入的假轉錄器代替 |
-| 尚未實作 | AI 影片生成卡、完整表演短文、G1–G7 Gate、確定性場景偵測、人工覆核檔 |
+| 尚未實作 | 完整表演短文、G1–G7 Gate 總表、確定性場景偵測、人工覆核檔 |
 
 ## 使用
 
@@ -53,6 +53,27 @@ vpp run /path/to/clip.mp4 --config config.yaml
 | INVALID | 重試後仍無法解析成約定的 JSON | 檢查點內保留原始回覆 |
 | FAILED | 連線或 HTTP 錯誤 | 訊息含後端回傳內容 |
 
+## 生成卡
+
+```bash
+vpp cards <影片名>_output/run-<指紋> --config config.yaml   # 對已完成的觀察產生卡
+vpp run /path/to/clip.mp4 --config config.yaml --cards       # 觀察全部成功後接著產生卡
+```
+
+每個 beat 一張卡，輸出在執行目錄的 `cards/`：
+
+| 檔案 | 內容 |
+|---|---|
+| `index.md` | 卡片清單、未產出的卡、建議最先測試的卡 |
+| `card_001.md` | 來源、必須保留與允許變更、生成設計項目、英文 Prompt、驗收條件、原片證據幀 |
+| `card_001.prompt.txt` | 只有英文 Prompt，可直接貼入影片模型或交給腳本 |
+| `card_001.json` | 結構化資料與檢查點 |
+
+程式會擋下的情況（視為無效並重試）：Prompt 任一區塊空白、含中日韓文字、引用其他卡或鏡頭、驗收條件不是三到五項。
+驗收條件引用了該 beat 沒有的證據幀時，該引用會被清除並計數。所有卡的生成驗收狀態固定為「待驗證」。
+
+生成卡階段只讀文字，不看影格；它有自己的檢查點，換生成卡用的模型不會讓觀察結果重跑。
+
 後端若回 HTTP 400 表示不支援結構化輸出，請在設定加上 `llm.response_format: "none"`。
 
 | 模組 | 職責 |
@@ -72,9 +93,10 @@ vpp run /path/to/clip.mp4 --config config.yaml
 | `vpp/assemble.py` | 影格 ID 轉時間、跨區間去重 |
 | `vpp/pipeline.py` | 主流程與檢查點 |
 | `vpp/report.py` | 報告輸出 |
+| `vpp/cards.py` | 生成卡階段：格式校驗、Prompt 組裝、索引 |
 | `vpp/audio.py` | faster-whisper 轉錄 |
 | `vpp/prompts/` | 觀察與粗掃提示詞、兩種模式的差異段落 |
-| `vpp/cli.py` | `vpp run`、`doctor`、`probe`、`sheet`、`golden check`、`eval score`、`eval compare` |
+| `vpp/cli.py` | `vpp run`、`cards`、`doctor`、`probe`、`sheet`、`golden check`、`eval score`、`eval compare` |
 
 Golden set 的提供方式與指標定義見 `golden/README.md`。
 

@@ -11,7 +11,7 @@ import urllib.request
 
 from pathlib import Path
 
-from . import audio, golden, media, pipeline, scoring, store
+from . import audio, cards, golden, media, pipeline, scoring, store
 from .config import load_config
 from .sheet import build_sheet
 
@@ -144,6 +144,10 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("video")
     r.add_argument("--config", default="config.yaml")
     r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
+    r.add_argument("--cards", action="store_true", help="also generate cards when every window succeeded")
+    c = sub.add_parser("cards", help="generate one video prompt card per beat of a finished run")
+    c.add_argument("run_dir")
+    c.add_argument("--config", default="config.yaml")
     p = sub.add_parser("probe", help="print source video metadata")
     p.add_argument("video")
     s = sub.add_parser("sheet", help="HTML contact sheet with frame IDs and timestamps")
@@ -170,9 +174,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "doctor":
             return doctor(args.config)
         if args.cmd == "run":
-            _, health = pipeline.run(Path(args.video), load_config(args.config), args.out)
-            # 0: every window analysed; 2: finished with gaps (see report), rerun to retry them.
-            return 0 if health["complete"] else 2
+            cfg = load_config(args.config)
+            run_dir, health = pipeline.run(Path(args.video), cfg, args.out)
+            # 0: everything succeeded; 2: finished with gaps (see report), rerun to retry them.
+            if not health["complete"]:
+                return 2
+            if args.cards:
+                return 0 if cards.generate(run_dir, cfg)["complete"] else 2
+            return 0
+        if args.cmd == "cards":
+            return 0 if cards.generate(Path(args.run_dir), load_config(args.config))["complete"] else 2
         if args.cmd == "probe":
             print(json.dumps(dataclasses.asdict(media.probe(args.video)), indent=2))
             return 0

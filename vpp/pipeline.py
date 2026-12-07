@@ -185,7 +185,7 @@ def run(
 
     records: list[dict] = []
     characters: list[dict] = []
-    previous = ""
+    previous = setting = ""
     for window in windows:
         iv = window.interval
         cache = run_dir / "windows" / f"w{window.n:04d}.json"
@@ -212,6 +212,7 @@ def run(
         if record["status"] == llm.OK:
             characters = characters or record["observation"]["characters"]
             previous = record["observation"]["summary"] or previous
+            setting = setting or record["observation"].get("setting", "")
 
     beats, cuts, rejected = [], [], 0
     for record in records:
@@ -237,7 +238,7 @@ def run(
                 kf["file"] = None
                 failed += 1
 
-    observation = {"video": video.stem, "characters": characters, "shots": merge_cuts(cuts), "beats": beats}
+    observation = {"video": video.stem, "characters": characters, "setting": setting, "shots": merge_cuts(cuts), "beats": beats}
     by_status: dict[str, int] = {}
     for record in records:
         by_status[record["status"]] = by_status.get(record["status"], 0) + 1

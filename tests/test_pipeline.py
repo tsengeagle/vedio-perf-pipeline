@@ -39,7 +39,7 @@ def make_cfg(server, **over):
         "audio": {"enabled": False},
     }
     for key, value in over.items():
-        data[key] = {**data[key], **value} if isinstance(value, dict) else value
+        data[key] = {**data.get(key, {}), **value} if isinstance(value, dict) else value
     return PipelineConfig.model_validate(data)
 
 

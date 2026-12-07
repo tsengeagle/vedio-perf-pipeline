@@ -14,3 +14,9 @@ sampling:
 audio:
   enabled: true
   language: "ja"
+
+# 生成卡是純文字階段；想用不同的（例如較強的文字）模型時再啟用
+# cards:
+#   llm:
+#     api_base: "http://localhost:11434/v1"
+#     model: "qwen2.5:14b"

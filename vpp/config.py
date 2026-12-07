@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 
 # Fields that do not change what the model is asked or what it sees.
-_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}}
+# The card stage is keyed separately, so changing it never invalidates observations.
+_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True}
 
 
 class _Strict(BaseModel):
@@ -60,11 +61,17 @@ class AudioConfig(_Strict):
     min_pause_seconds: float = Field(1.0, gt=0)
 
 
+class CardsConfig(_Strict):
+    # Text-only stage; set this to use a different (e.g. stronger text) model than the VLM.
+    llm: Optional[LLMConfig] = None
+
+
 class PipelineConfig(_Strict):
     llm: LLMConfig
     prompt_mode: PromptMode
     sampling: SamplingConfig = SamplingConfig()
     audio: AudioConfig = AudioConfig()
+    cards: CardsConfig = CardsConfig()
 
 
 def load_config(path: str | Path) -> PipelineConfig:

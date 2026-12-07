@@ -34,6 +34,7 @@ def resolve_observation(obs: Observation, frames: dict[str, float], fps: float, 
             "initiator": beat.initiator,
             "tags": beat.tags,
             "desc": beat.desc,
+            "camera": beat.camera,
             "window": window,
             "keyframes": [
                 {"frame": k.frame, "time": k.time, "role": k.role, "desc": k.desc} for k in keyframes

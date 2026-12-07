@@ -14,16 +14,46 @@ def reply(content, finish="stop", **message):
     }
 
 
+def good_card(evidence="F0001", **over):
+    card = {
+        "title": "A 轉頭看向 B",
+        "must_preserve": ["A 先轉頭，B 隨後抬眼"],
+        "allowed_changes": ["服裝"],
+        "design_choices": ["時間分配"],
+        "suggested_strategy": "I2V",
+        "duration_seconds": 5,
+        "shot_size": "medium two-shot",
+        "prompt": {k: f"English text for {k}." for k in [
+            "character_definition", "spatial_arrangement", "initial_state", "action_reaction_sequence",
+            "contact_mechanics", "temporal_sequence", "facial_performance_and_gaze", "camera_direction",
+            "visual_style", "continuity_constraints", "final_state"]},
+        "audio_post": [],
+        "acceptance": [
+            {"check": "A 先轉頭", "expected": "是", "time_range": "0-2s", "evidence": evidence},
+            {"check": "B 抬眼", "expected": "是", "time_range": "2-4s", "evidence": ""},
+            {"check": "接觸不中斷", "expected": "是", "time_range": "0-5s", "evidence": "F9999"},
+        ],
+        "failure_modes": ["左右互換"],
+        "next_variable": "鏡頭距離",
+    }
+    card.update(over)
+    return card
+
+
 def default_behaviour(req):
+    if req["kind"] == "cards":
+        evidence = re.search(r"- (F\d{4})", req["user_text"]).group(1)
+        return reply(json.dumps(good_card(evidence)))
     ids = req["frame_ids"]
     if req["kind"] == "pass1":
         return reply(json.dumps({"intervals": [{"start_frame": ids[1], "end_frame": ids[1], "reason": "turn"}]}))
     obs = {
         "characters": [{"id": "A", "desc": "red shirt"}, {"id": "B", "desc": "blue shirt"}],
+        "setting": "studio, soft light",
         "shot_cuts": [],
         "beats": [{
             "start_frame": ids[0], "end_frame": ids[min(2, len(ids) - 1)], "initiator": "a",
-            "tags": ["gaze", "bogus"], "desc": f"beat in {ids[0]}",
+            "tags": ["gaze", "bogus"], "desc": f"beat in {ids[0]}", "camera": "medium shot",
             "keyframes": [{"frame": ids[0], "role": "before", "desc": "start"}],
         }],
         "summary": f"state after {ids[-1]}",
@@ -48,7 +78,7 @@ class FakeLLM:
                 parts = body["messages"][1]["content"]
                 texts = [p["text"] for p in parts if p["type"] == "text"]
                 req = {
-                    "kind": "pass1" if "intervals" in system else "observe",
+                    "kind": "cards" if "character_definition" in system else "pass1" if "intervals" in system else "observe",
                     "system": system,
                     "user_text": texts[0],
                     "frame_ids": [m.group(1) for t in texts[1:] for m in [LABEL.search(t)] if m],

@@ -11,6 +11,8 @@
 - 明確區分畫面左右與角色自身左右。
 - 僅憑時間相鄰不得認定因果。
 - desc 依序描述：初始狀態 → 主動者的動作 → 接觸或其他可見刺激 → 另一角色的反應 → 最終狀態；包含頭部、肩膀、軀幹、四肢、重心、視線與臉部變化中可見的部分。
+- camera 記錄這個 beat 可見的景別、機位與俯仰角度、運鏡、焦點；看不出來寫 unknown。
+- setting 用一兩句話記錄可見的場景、背景與光線。
 - initiator 是先動的角色代號；無法判斷時給 null。
 - tags 只能使用：gaze、expression、posture、contact。
 - 每個 beat 盡量提供 before、transition、after 三張關鍵幀；每張都必須是你看到的影格 ID。
@@ -21,6 +23,7 @@
 JSON 格式：
 {
   "characters": [{"id": "A", "desc": "可見外觀與服裝"}],
+  "setting": "可見的場景、背景與光線",
   "shot_cuts": ["F0010"],
   "beats": [
     {
@@ -29,6 +32,7 @@ JSON 格式：
       "initiator": "A",
       "tags": ["gaze", "contact"],
       "desc": "……",
+      "camera": "中景雙人，機位在 A 右前方略高，固定鏡頭",
       "keyframes": [
         {"frame": "F0003", "role": "before", "desc": "這張圖可核對的細節"},
         {"frame": "F0005", "role": "transition", "desc": "……"},
