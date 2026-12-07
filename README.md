@@ -1,4 +1,4 @@
-# vedio-perf-pipeline
+# video-perf-pipeline
 
 把參考短片拆解成可追溯的表演觀察、原片關鍵幀、表演短文，以及可獨立使用的 AI 影片生成 Prompt 卡。命令列工具名稱為 `vpp`，在 Windows、macOS、Linux 原生執行。
 
@@ -46,8 +46,8 @@ winget install Ollama.Ollama
 # 重新開啟 PowerShell 讓 PATH 生效
 ollama pull qwen2.5vl:7b
 
-git clone https://github.com/tsengeagle/vedio-perf-pipeline.git
-cd vedio-perf-pipeline
+git clone https://github.com/tsengeagle/video-perf-pipeline.git
+cd video-perf-pipeline
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev,audio]"
