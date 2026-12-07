@@ -9,7 +9,7 @@ pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not i
 
 
 def test_sheet_lists_every_frame_with_id_and_time(tmp_path):
-    clip = tmp_path / "c <1>.mp4"
+    clip = tmp_path / "a & b.mp4"  # "<" and ">" are not legal in Windows file names
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10",
          "-pix_fmt", "yuv420p", str(clip)],
@@ -22,4 +22,4 @@ def test_sheet_lists_every_frame_with_id_and_time(tmp_path):
     for fid, ts in [("F0001", "0.00s"), ("F0004", "1.50s")]:
         assert fid in html and ts in html
     assert 'src="frames/F0001.jpg"' in html
-    assert "c &lt;1&gt;.mp4" in html  # file name is escaped
+    assert "a &amp; b.mp4" in html  # file name is escaped
