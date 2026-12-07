@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>標註 __TITLE__</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,"Microsoft JhengHei",sans-serif;margin:0;background:#15171a;color:#e8e8e8;font-size:15px}
+button,select,input{font:inherit;color:inherit;background:#2a2e34;border:1px solid #4a505a;border-radius:6px;padding:4px 10px}
+button{cursor:pointer} button:hover{background:#3a4049}
+button.on{background:#2f6fde;border-color:#2f6fde;color:#fff}
+button.ok{background:#23804a;border-color:#23804a;color:#fff}
+button.no{background:#8a3030;border-color:#8a3030;color:#fff}
+button.big{padding:8px 16px;font-weight:600}
+kbd{font:12px ui-monospace,monospace;background:#000;border:1px solid #555;border-radius:4px;padding:0 5px;margin-left:4px}
+.wrap{display:grid;grid-template-columns:minmax(480px,1.25fr) minmax(460px,1fr);gap:16px;padding:12px 16px;height:100vh}
+.left{display:flex;flex-direction:column;min-height:0}
+.right{overflow-y:auto;min-height:0;padding-right:6px}
+video{width:100%;max-height:56vh;background:#000;border-radius:6px}
+.clock{font:600 30px ui-monospace,monospace;margin:8px 0 4px}
+.clock small{font-size:15px;font-weight:400;color:#aaa;margin-left:12px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+#timeline{position:relative;height:64px;background:#22262b;border-radius:6px;margin:8px 0;cursor:pointer;user-select:none;overflow:hidden}
+#timeline .cut{position:absolute;top:0;height:30px;width:0;border-left:2px dashed #e0a030}
+#timeline .cut.ok{border-left:2px solid #40d080}
+#timeline .cut.no{display:none}
+#timeline .beat{position:absolute;top:34px;height:24px;background:#2f6fde;opacity:.75;border-radius:3px;min-width:3px}
+#timeline .beat.sel{background:#ffb020;opacity:1}
+#timeline .beat.open{background:repeating-linear-gradient(45deg,#2f6fde,#2f6fde 6px,#1b3f80 6px,#1b3f80 12px)}
+#timeline .head{position:absolute;top:0;bottom:0;width:2px;background:#fff}
+#timeline .lane{position:absolute;left:6px;font-size:11px;color:#8a909a;pointer-events:none}
+h2{font-size:17px;margin:18px 0 6px;border-bottom:1px solid #3a3f47;padding-bottom:4px}
+h2:first-child{margin-top:0}
+.hint{color:#a0a6b0;font-size:13px;margin:4px 0}
+.item{border:1px solid #3a3f47;border-radius:8px;padding:8px;margin:6px 0;background:#1c1f24}
+.item.sel{border-color:#ffb020;background:#26221a}
+.item .t{font:600 15px ui-monospace,monospace;min-width:70px;display:inline-block}
+.item input[type=text]{flex:1;min-width:200px}
+.item .n{font-weight:700;color:#ffb020;min-width:26px}
+#problems{margin:6px 0;padding:0;list-style:none}
+#problems li{padding:4px 8px;border-radius:6px;margin:3px 0;background:#3a2a12;color:#ffd080}
+#problems li.err{background:#3f1a1a;color:#ff9a9a}
+#problems li.fine{background:#15331f;color:#90e0a8}
+pre{background:#0d0f11;border-radius:6px;padding:10px;font:13px ui-monospace,monospace;white-space:pre-wrap;max-height:260px;overflow:auto}
+#status{color:#90e0a8;margin-left:8px}
+details{margin:8px 0} summary{cursor:pointer;color:#a0c4ff}
+table.keys td{padding:2px 12px 2px 0}
+</style>
+<div class="wrap">
+  <div class="left">
+    <video id="v" preload="auto"></video>
+    <div class="clock"><span id="sec">0.000</span> 秒<small>第 <span id="frm">0</span> 格 ／ 共 <span id="dur"></span> 秒 ／ 目前在第 <span id="shot">1</span> 個鏡頭</small></div>
+    <div id="timeline"><span class="lane" style="top:8px">剪接點</span><span class="lane" style="top:39px">beat</span><div class="head" id="head"></div></div>
+    <div class="row">
+      <button id="back1s">◀◀ 1 秒</button><button id="back1f">◀ 1 格<kbd>←</kbd></button>
+      <button id="play" class="big">播放／暫停<kbd>空白鍵</kbd></button>
+      <button id="fwd1f">1 格 ▶<kbd>→</kbd></button><button id="fwd1s">1 秒 ▶▶</button>
+      <span>速度</span><select id="rate"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+    </div>
+    <div class="row">
+      <button id="beatStart" class="big">Beat 開始<kbd>B</kbd></button>
+      <button id="beatEnd" class="big">Beat 結束<kbd>E</kbd></button>
+      <button id="cutAdd">這裡是剪接點<kbd>C</kbd></button>
+      <button id="replay">重播選取的 beat<kbd>R</kbd></button>
+    </div>
+    <details>
+      <summary>操作說明與快速鍵</summary>
+      <p class="hint">流程：先確認右邊的剪接點，再從頭播放影片。看到一個動作或反應的轉折開始時按 <b>B</b>，結束時按 <b>E</b>，接著選誰先動、勾類型、寫一句話。全部標完按「儲存」。時間抓到大約的秒數即可：評分時 beat 起點容許 ±1 秒，剪接點容許 ±0.5 秒。</p>
+      <table class="keys">
+        <tr><td><kbd>空白鍵</kbd></td><td>播放／暫停</td><td><kbd>←</kbd> <kbd>→</kbd></td><td>前後 1 格（加 Shift 為 1 秒）</td></tr>
+        <tr><td><kbd>B</kbd></td><td>在目前時間開始一個 beat</td><td><kbd>E</kbd></td><td>在目前時間結束選取的 beat</td></tr>
+        <tr><td><kbd>1</kbd>–<kbd>8</kbd></td><td>設定主動者 A–H（<kbd>0</kbd> 清除）</td><td><kbd>G</kbd> <kbd>X</kbd> <kbd>P</kbd> <kbd>T</kbd></td><td>視線／表情／姿態／接觸</td></tr>
+        <tr><td><kbd>N</kbd></td><td>寫這個 beat 的描述（Enter 結束）</td><td><kbd>R</kbd></td><td>重播選取的 beat</td></tr>
+        <tr><td><kbd>C</kbd></td><td>在目前時間新增剪接點</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>儲存</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>選上一個／下一個 beat</td><td><kbd>Delete</kbd></td><td>刪除選取的 beat</td></tr>
+      </table>
+    </details>
+  </div>
+  <div class="right">
+    <h2>儲存</h2>
+    <div class="row">
+      <button id="save" class="big on">儲存 __ID__.yaml<kbd>Ctrl+S</kbd></button>
+      <button id="copy">複製內容</button>
+      <button id="reset">清空重來</button>
+      <span id="status"></span>
+    </div>
+    <p class="hint">存到 repo 的 <code>golden/__ID__.yaml</code>。第一次會問存檔位置，之後直接覆寫同一個檔案。進度也會自動記在這個瀏覽器裡，關掉再開不會不見。</p>
+    <ul id="problems"></ul>
+
+    <h2>角色</h2>
+    <div class="row"><span>畫面中需要區分的角色數</span><select id="chars"></select>
+      <span class="hint">依出場或由左到右的順序稱為 A、B、C…，全片固定。</span></div>
+
+    <h2>剪接點（<span id="cutCount"></span>）</h2>
+    <p class="hint">程式偵測到的候選。按「跳到」會停在新鏡頭的第一格；按 ← 退一格應該看到完全不同的畫面。是硬切就按「是」，不是就按「不是」。</p>
+    <div id="cuts"></div>
+
+    <h2>Beat（<span id="beatCount"></span>）</h2>
+    <p class="hint">一個可見的動作或反應轉折算一個 beat，不要跨越剪接點。點任一列會跳到它的起點。</p>
+    <div id="beats"></div>
+
+    <h2>檔案內容預覽</h2>
+    <pre id="yaml"></pre>
+  </div>
+</div>
+<script>
+const DATA = __DATA__;
+const TAGS = [["gaze", "視線", "g"], ["expression", "表情", "x"], ["posture", "姿態", "p"], ["contact", "接觸", "t"]];
+const LABELS = "ABCDEFGH";
+const KEY = "vpp-annotate:" + DATA.id + ":" + DATA.stamp;
+const $ = (id) => document.getElementById(id);
+const v = $("v");
+const fps = DATA.fps;
+let state = load();
+let sel = state.beats.length ? 0 : -1;
+let saveHandle = null;
+let stopAt = null;
+
+function initial() {
+  const cuts = DATA.shots.map((t) => ({ t, state: "ok" }));
+  for (const t of DATA.detected) {
+    if (!cuts.some((c) => Math.abs(c.t - t) < 0.05)) cuts.push({ t, state: "new" });
+  }
+  cuts.sort((a, b) => a.t - b.t);
+  return { characters: DATA.characters, cuts, beats: DATA.beats.map((b) => ({ ...b })) };
+}
+function load() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY));
+    if (saved && Array.isArray(saved.beats) && Array.isArray(saved.cuts)) return saved;
+  } catch (e) { /* fall through to the embedded annotation */ }
+  return initial();
+}
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode: nothing to do */ }
+}
+
+// ---- time ----
+const snap = (t) => Math.round(Math.max(0, Math.min(DATA.duration, t)) * fps) / fps;
+const round3 = (t) => Math.round(t * 1000) / 1000;
+const fmt = (t) => String(round3(t));
+const now = () => round3(Math.floor(v.currentTime * fps + 0.01) / fps);
+function seek(t) {
+  stopAt = null;
+  // Aim a little inside the frame so the browser shows that frame and not the one before it.
+  v.currentTime = Math.min(snap(t) + 0.2 / fps, Math.max(0, DATA.duration - 0.001));
+}
+function step(frames) { v.pause(); seek(now() + frames / fps); }
+function toggle() { stopAt = null; if (v.paused) v.play(); else v.pause(); }
+function shotOf(t) { return confirmed().filter((c) => c <= t + 1e-6).length + 1; }
+const confirmed = () => state.cuts.filter((c) => c.state === "ok").map((c) => c.t);
+
+// ---- edits ----
+function changed(full) { persist(); if (full !== false) render(); else renderOutput(); }
+function sortBeats() {
+  const current = state.beats[sel];
+  state.beats.sort((a, b) => a.start - b.start);
+  sel = current ? state.beats.indexOf(current) : -1;
+}
+function beatStart() {
+  const beat = { start: now(), end: null, initiator: null, tags: [], note: "" };
+  state.beats.push(beat);
+  sel = state.beats.length - 1;
+  sortBeats();
+  changed();
+}
+function beatEnd() {
+  const beat = state.beats[sel];
+  if (!beat) return flash("先按 B 開始一個 beat");
+  if (now() <= beat.start) return flash("結束時間要在開始之後");
+  beat.end = now();
+  v.pause();
+  changed();
+}
+function cutAdd() {
+  const t = now();
+  if (t <= 0) return flash("剪接點不能在 0 秒");
+  const near = state.cuts.find((c) => Math.abs(c.t - t) < 0.5 / fps);
+  if (near) near.state = "ok"; else state.cuts.push({ t, state: "ok", manual: true });
+  state.cuts.sort((a, b) => a.t - b.t);
+  changed();
+}
+function select(i, jump) {
+  if (i < 0 || i >= state.beats.length) return;
+  sel = i;
+  if (jump) { v.pause(); seek(state.beats[i].start); }
+  render();
+  const row = document.querySelector(".item.sel");
+  if (row) row.scrollIntoView({ block: "nearest" });
+}
+function replay() {
+  const beat = state.beats[sel];
+  if (!beat) return;
+  seek(beat.start);
+  stopAt = beat.end;
+  v.play();
+}
+function flash(text) {
+  $("status").textContent = text;
+  clearTimeout(flash.timer);
+  flash.timer = setTimeout(() => { $("status").textContent = ""; }, 4000);
+}
+
+// ---- output ----
+function problems() {
+  const out = [];
+  const cuts = confirmed();
+  const pending = state.cuts.filter((c) => c.state === "new").length;
+  if (pending) out.push(["warn", `還有 ${pending} 個候選剪接點沒有確認`]);
+  if (!state.beats.length) out.push(["err", "至少要有一個 beat"]);
+  state.beats.forEach((b, i) => {
+    const name = `Beat ${i + 1}`;
+    if (b.end === null) out.push(["err", `${name} 還沒有結束時間（選取它後按 E）`]);
+    else if (b.end <= b.start) out.push(["err", `${name} 的結束時間要在開始之後`]);
+    else if (cuts.some((c) => c > b.start + 1e-6 && c < b.end - 1e-6)) out.push(["warn", `${name} 跨越了剪接點，請拆成兩個或縮短`]);
+    if (b.initiator && LABELS.indexOf(b.initiator) >= state.characters) out.push(["err", `${name} 的主動者 ${b.initiator} 超出角色數`]);
+    if (!b.note.trim()) out.push(["warn", `${name} 沒有描述`]);
+  });
+  return out;
+}
+function toYaml() {
+  const lines = [
+    "# 以 vpp annotate 標註。時間是片段內的秒數。",
+    "video: " + JSON.stringify(DATA.id),
+    "characters: " + state.characters,
+    "shots: [" + confirmed().map(fmt).join(", ") + "]",
+    "beats:" + (state.beats.length ? "" : " []"),
+  ];
+  for (const b of state.beats) {
+    lines.push("  - start: " + fmt(b.start));
+    lines.push("    end: " + (b.end === null ? "null" : fmt(b.end)));
+    if (b.initiator) lines.push("    initiator: " + b.initiator);
+    if (b.tags.length) lines.push("    tags: [" + TAGS.map((t) => t[0]).filter((t) => b.tags.includes(t)).join(", ") + "]");
+    if (b.note.trim()) lines.push("    note: " + JSON.stringify(b.note.trim()));
+  }
+  return lines.join("\n") + "\n";
+}
+async function save() {
+  const errors = problems().filter((p) => p[0] === "err");
+  if (errors.length) return flash("還不能存：" + errors[0][1]);
+  const text = toYaml();
+  try {
+    if (!saveHandle && window.showSaveFilePicker) {
+      saveHandle = await window.showSaveFilePicker({
+        suggestedName: DATA.id + ".yaml",
+        types: [{ description: "YAML", accept: { "text/yaml": [".yaml"] } }],
+      });
+    }
+    if (saveHandle) {
+      const writer = await saveHandle.createWritable();
+      await writer.write(text);
+      await writer.close();
+      return flash("已儲存到 " + saveHandle.name);
+    }
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    saveHandle = null;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/yaml" }));
+  link.download = DATA.id + ".yaml";
+  link.click();
+  flash("已下載 " + DATA.id + ".yaml，請移到 golden 資料夾");
+}
+
+// ---- drawing ----
+function el(tag, props, ...kids) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  for (const kid of kids) node.append(kid);
+  return node;
+}
+function btn(text, cls, onclick, title) { return el("button", { textContent: text, className: cls || "", onclick, title: title || "" }); }
+function renderCuts() {
+  const box = $("cuts");
+  box.replaceChildren();
+  $("cutCount").textContent = `已確認 ${confirmed().length} 個`;
+  if (!state.cuts.length) box.append(el("p", { className: "hint", textContent: "沒有偵測到剪接點。單一鏡頭的影片不用填；若有漏掉的，停在新鏡頭第一格按 C。" }));
+  state.cuts.forEach((c, i) => {
+    const row = el("div", { className: "item row" },
+      el("span", { className: "t", textContent: fmt(c.t) + " s" }),
+      btn("跳到", "", () => { v.pause(); seek(c.t); }),
+      btn("是", c.state === "ok" ? "ok" : "", () => { c.state = "ok"; changed(); }),
+      btn("不是", c.state === "no" ? "no" : "", () => { c.state = "no"; changed(); }),
+      btn("改成目前時間", "", () => { c.t = now(); c.state = "ok"; state.cuts.sort((a, b) => a.t - b.t); changed(); }),
+      el("span", { className: "hint", textContent: c.manual ? "手動新增" : c.state === "new" ? "待確認" : "" }));
+    if (c.manual) row.append(btn("刪除", "", () => { state.cuts.splice(i, 1); changed(); }));
+    box.append(row);
+  });
+}
+function renderBeats() {
+  const box = $("beats");
+  box.replaceChildren();
+  $("beatCount").textContent = `${state.beats.length} 個`;
+  if (!state.beats.length) box.append(el("p", { className: "hint", textContent: "還沒有 beat。播放影片，在轉折開始時按 B。" }));
+  state.beats.forEach((b, i) => {
+    const pick = (e) => { if (e.target.tagName !== "BUTTON" && e.target.tagName !== "INPUT") select(i, true); };
+    const who = el("div", { className: "row" }, el("span", { textContent: "誰先動" }));
+    for (let k = 0; k < state.characters; k++) {
+      const label = LABELS[k];
+      who.append(btn(label, b.initiator === label ? "on" : "", () => { sel = i; b.initiator = b.initiator === label ? null : label; changed(); }));
+    }
+    who.append(el("span", { className: "hint", textContent: "看不出來就不選　類型" }));
+    for (const [tag, zh, key] of TAGS) {
+      who.append(btn(`${zh} ${key.toUpperCase()}`, b.tags.includes(tag) ? "on" : "", () => {
+        sel = i;
+        b.tags = b.tags.includes(tag) ? b.tags.filter((t) => t !== tag) : [...b.tags, tag];
+        changed();
+      }));
+    }
+    const note = el("input", { type: "text", value: b.note, placeholder: "用一句話寫下看到的動作，例如：A 轉頭看向 B，右手抬起" });
+    note.dataset.note = i;
+    note.oninput = () => { b.note = note.value; changed(false); };
+    note.onfocus = () => { if (sel !== i) { sel = i; renderTimeline(); document.querySelectorAll("#beats .item").forEach((n, k) => n.classList.toggle("sel", k === i)); } };
+    const head = el("div", { className: "row" },
+      el("span", { className: "n", textContent: "#" + (i + 1) }),
+      el("span", { className: "t", textContent: fmt(b.start) + " s" }),
+      btn("起點＝目前", "", () => { sel = i; b.start = now(); sortBeats(); changed(); }),
+      el("span", { textContent: "→" }),
+      el("span", { className: "t", textContent: b.end === null ? "未結束" : fmt(b.end) + " s" }),
+      btn("終點＝目前", "", () => { sel = i; b.end = now(); changed(); }),
+      btn("重播", "", () => { sel = i; render(); replay(); }),
+      btn("刪除", "", () => { state.beats.splice(i, 1); sel = Math.min(sel, state.beats.length - 1); changed(); }));
+    const item = el("div", { className: "item" + (i === sel ? " sel" : ""), onclick: pick }, head, who, el("div", { className: "row" }, note));
+    box.append(item);
+  });
+}
+function renderTimeline() {
+  const line = $("timeline");
+  line.querySelectorAll(".cut,.beat").forEach((n) => n.remove());
+  const pct = (t) => (100 * t / DATA.duration) + "%";
+  for (const c of state.cuts) line.append(el("div", { className: "cut " + (c.state === "new" ? "" : c.state), style: `left:${pct(c.t)}`, title: fmt(c.t) + " s" }));
+  state.beats.forEach((b, i) => {
+    const end = b.end === null ? Math.min(DATA.duration, b.start + 0.4) : b.end;
+    line.append(el("div", {
+      className: "beat" + (i === sel ? " sel" : "") + (b.end === null ? " open" : ""),
+      style: `left:${pct(b.start)};width:${pct(Math.max(0, end - b.start))}`, title: `Beat ${i + 1}`,
+    }));
+  });
+}
+function renderOutput() {
+  $("yaml").textContent = toYaml();
+  const list = $("problems");
+  list.replaceChildren();
+  const found = problems();
+  if (!found.length) list.append(el("li", { className: "fine", textContent: "沒有待處理的問題，可以儲存。" }));
+  for (const [kind, text] of found) list.append(el("li", { className: kind === "err" ? "err" : "", textContent: text }));
+}
+function render() { renderCuts(); renderBeats(); renderTimeline(); renderOutput(); }
+function tick() {
+  const t = now();
+  $("sec").textContent = t.toFixed(3);
+  $("frm").textContent = Math.round(t * fps);
+  $("shot").textContent = shotOf(t);
+  $("head").style.left = (100 * v.currentTime / DATA.duration) + "%";
+  if (stopAt !== null && v.currentTime >= stopAt) { v.pause(); stopAt = null; }
+  requestAnimationFrame(tick);
+}
+
+// ---- wiring ----
+v.src = DATA.video;
+$("dur").textContent = DATA.duration.toFixed(2);
+for (let k = 1; k <= LABELS.length; k++) $("chars").append(el("option", { textContent: k, value: k }));
+$("chars").value = state.characters;
+$("chars").onchange = () => { state.characters = Number($("chars").value); changed(); };
+$("rate").onchange = () => { v.playbackRate = Number($("rate").value); };
+$("play").onclick = toggle;
+$("back1f").onclick = () => step(-1);
+$("fwd1f").onclick = () => step(1);
+$("back1s").onclick = () => step(-fps);
+$("fwd1s").onclick = () => step(fps);
+$("beatStart").onclick = beatStart;
+$("beatEnd").onclick = beatEnd;
+$("cutAdd").onclick = cutAdd;
+$("replay").onclick = replay;
+$("save").onclick = save;
+$("copy").onclick = () => navigator.clipboard.writeText(toYaml()).then(() => flash("已複製"), () => flash("無法複製，請從下方預覽選取"));
+$("reset").onclick = () => {
+  if (!confirm("清除這個瀏覽器裡記住的進度，回到檔案原本的內容？")) return;
+  localStorage.removeItem(KEY);
+  state = initial();
+  sel = state.beats.length ? 0 : -1;
+  $("chars").value = state.characters;
+  render();
+};
+let dragging = false;
+const scrub = (e) => { const r = $("timeline").getBoundingClientRect(); seek(DATA.duration * (e.clientX - r.left) / r.width); };
+$("timeline").onmousedown = (e) => { dragging = true; v.pause(); scrub(e); };
+window.onmousemove = (e) => { if (dragging) scrub(e); };
+window.onmouseup = () => { dragging = false; };
+v.onclick = toggle;
+v.onerror = () => flash("瀏覽器無法播放這支影片；請先轉成 H.264 的 mp4");
+
+document.addEventListener("keydown", (e) => {
+  const typing = e.target.tagName === "INPUT" && e.target.type === "text";
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); return save(); }
+  if (typing) {
+    if (e.key === "Enter" || e.key === "Escape") e.target.blur();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const beat = state.beats[sel];
+  const tag = TAGS.find((t) => t[2] === key);
+  if (key === " ") toggle();
+  else if (key === "ArrowLeft") step(e.shiftKey ? -fps : -1);
+  else if (key === "ArrowRight") step(e.shiftKey ? fps : 1);
+  else if (key === "ArrowUp") select(sel - 1, true);
+  else if (key === "ArrowDown") select(sel + 1, true);
+  else if (key === "b") beatStart();
+  else if (key === "e") beatEnd();
+  else if (key === "c") cutAdd();
+  else if (key === "r") replay();
+  else if (key === "n" && beat) { const box = document.querySelector(`input[data-note="${sel}"]`); if (box) box.focus(); }
+  else if (key === "Delete" && beat) { state.beats.splice(sel, 1); sel = Math.min(sel, state.beats.length - 1); changed(); }
+  else if (tag && beat) { beat.tags = beat.tags.includes(tag[0]) ? beat.tags.filter((t) => t !== tag[0]) : [...beat.tags, tag[0]]; changed(); }
+  else if (/^[0-8]$/.test(key) && beat) {
+    const n = Number(key);
+    if (n <= state.characters) { beat.initiator = n ? LABELS[n - 1] : null; changed(); }
+  } else return;
+  e.preventDefault();
+});
+// A focused button or select would swallow the next key press, so focus never stays on one.
+document.addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
+document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") e.target.blur(); });
+render();
+requestAnimationFrame(tick);
+</script>
+</html>
