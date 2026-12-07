@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from pydantic import ValidationError
+
 from . import audio, llm, media, report, store
 from .assemble import merge_beats, merge_cuts, resolve_observation
 from .config import PipelineConfig, fingerprint
@@ -64,9 +66,38 @@ def build_windows(plan: list[Interval], cfg: PipelineConfig) -> list[Window]:
     return windows
 
 
+MAX_FEEDBACK_ANSWER = 6000
+
+
+def _problems(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        lines = []
+        for err in exc.errors()[:8]:
+            where = ".".join(str(part) for part in err["loc"])
+            what = err["msg"].removeprefix("Value error, ")
+            lines.append(f"- {where}: {what}" if where else f"- {what}")
+        return "\n".join(lines)
+    return f"- {exc}"
+
+
+def _with_feedback(messages: list[dict], raw: str, exc: Exception) -> list[dict]:
+    """The original request, the answer that failed, and what was wrong with it.
+
+    Only the latest failed answer is carried, so the request does not grow with every attempt.
+    """
+    return messages + [
+        {"role": "assistant", "content": raw[:MAX_FEEDBACK_ANSWER] or "(empty answer)"},
+        {"role": "user", "content": "上一次的回覆未通過檢查：\n" + _problems(exc)
+            + "\n請修正上述問題，重新輸出完整的 JSON 物件，不要輸出其他文字。"},
+    ]
+
+
 def ask_json(cfg, system: str, user_text: str, images, model_cls, backoff: float) -> dict:
-    """Ask until the answer parses and validates, up to max_retries extra attempts."""
-    messages = llm.build_messages(system, user_text, images)
+    """Ask until the answer parses and validates, up to max_retries extra attempts.
+
+    A retry tells the model what was wrong with its last answer instead of repeating the request.
+    """
+    request = messages = llm.build_messages(system, user_text, images)
     usage = {"prompt_tokens": 0, "completion_tokens": 0}
     detail, raw, attempts = "", "", 0
     for _ in range(cfg.max_retries + 1):
@@ -82,6 +113,7 @@ def ask_json(cfg, system: str, user_text: str, images, model_cls, backoff: float
             value = model_cls.model_validate(extract_json(raw))
         except (ParseError, ValueError) as exc:
             detail = f"{type(exc).__name__}: {exc}"[:500]
+            messages = _with_feedback(request, raw, exc)
             continue
         return {"status": llm.OK, "detail": "", "raw": raw, "attempts": attempts, "usage": usage, "value": value}
     return {"status": llm.INVALID, "detail": detail, "raw": raw, "attempts": attempts, "usage": usage}
