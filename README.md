@@ -118,7 +118,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `vpp run VIDEO或資料夾 --config C [--out DIR] [--cards] [--full] [--clean]` | 觀察階段；`--cards` 加生成卡；`--full` 再加短文與審查；`--clean` 結束後刪除中間檔。給資料夾時逐支處理其中的影片，各自獨立交付 |
 | `vpp cards RUN --config C` | 每個 beat 產生一張生成卡 |
 | `vpp narrative RUN --config C` | 完整表演短文 |
-| `vpp review RUN --config C` | 空間與時間一致性的模型審查（供 G4、G5） |
+| `vpp review RUN --config C` | 空間與時間一致性的模型審查（供 G4、G5）；`review.frames` 開啟時也對照證據影格 |
 | `vpp gates RUN` | 重算 G1–G7 總表 |
 | `vpp clean RUN` | 刪除可重新產生的中間檔（縮圖、`audio.wav`）；檢查點、證據幀與報告保留，仍可續跑 |
 | `vpp sheet VIDEO [--fps 2]` | 帶影格 ID 與時間碼的 HTML 縮圖總表（標註用） |
@@ -166,6 +166,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `audio.min_pause_seconds` | 1.0 | 超過此長度的無語音標為停頓 |
 | `cards.llm` | 沿用 `llm` | 生成卡、短文、審查用的文字模型，欄位同 `llm` |
 | `review.llm` | 沿用 `cards.llm` | 只換一致性審查（G4、G5）的模型，欄位同 `llm` |
+| `review.frames` | `false` | 審查時另外附上每個 beat 的證據影格，檢查文字記錄與畫面是否相符；審查模型必須看得懂圖。每次最多送 `max_frames_per_call` 張，寬度同 `sampling.vlm_image_max_width` |
 
 改動模式、模型、取樣、音訊設定、提示詞或來源影片，會產生新的執行目錄。改 `cards.llm` 或 `review.llm` 不會讓觀察重跑；改 `review.llm` 只會重跑審查，生成卡與短文沿用。
 
@@ -213,6 +214,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 
 - PASS：該項檢查已執行並通過。FAIL：檢查未通過。BLOCKED：無法判定（後端拒答，或該階段尚未執行）。
 - G4、G5 的 PASS 是模型判斷，不是人工確認。
+- `review.frames` 開啟時，「記錄與證據影格不符」也算進 G4（位置、姿態、接觸、物件）或 G5（先後變化）；`review.json` 中這類問題標為 `basis: frames`。審查模型只看得到各 beat 的證據影格，不是整段影片。
 - 觀察內容改變後，舊的審查、短文與卡會被判為過期或不一致。
 - DoD：G1–G7 全部 PASS，且報告、關鍵幀、短文、生成卡齊全。
 - 生成影片本身的驗收不在本工具範圍內，狀態固定為「待驗證」。

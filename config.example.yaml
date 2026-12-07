@@ -25,6 +25,7 @@ audio:
 
 # 一致性審查（G4、G5）預設沿用 cards.llm；想讓另一個模型來審查時再啟用
 # review:
+#   frames: true          # 另外對照各 beat 的證據影格；審查模型必須看得懂圖
 #   llm:
 #     api_base: "http://localhost:11434/v1"
 #     model: "qwen2.5:14b"

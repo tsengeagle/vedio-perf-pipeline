@@ -138,6 +138,16 @@ def extract_png(video: Path, ts: float, out: Path) -> Path:
     return out
 
 
+def downscale(image: Path, out: Path, max_width: int) -> Path:
+    """Downscaled JPEG copy of a still image."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _run([
+        find_tool("ffmpeg"), "-v", "error", "-y", "-i", str(image),
+        "-frames:v", "1", "-vf", f"scale='min({max_width},iw)':-2", "-q:v", "3", str(out),
+    ])
+    return out
+
+
 def extract_wav(video: Path, out: Path) -> Path:
     if not probe(video).has_audio:
         raise MediaError(f"no audio stream in {video}")
