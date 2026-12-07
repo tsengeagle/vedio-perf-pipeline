@@ -22,3 +22,9 @@ audio:
 #   llm:
 #     api_base: "http://localhost:11434/v1"
 #     model: "qwen2.5:14b"
+
+# 一致性審查（G4、G5）預設沿用 cards.llm；想讓另一個模型來審查時再啟用
+# review:
+#   llm:
+#     api_base: "http://localhost:11434/v1"
+#     model: "qwen2.5:14b"
