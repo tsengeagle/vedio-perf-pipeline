@@ -13,10 +13,12 @@
 |---|---|
 | 單元與整合測試（156 個） | 三個平台的 CI 通過 |
 | ffmpeg 抽幀、關鍵幀、場景偵測、靜音偵測 | 以真實 ffmpeg 對合成影片測試 |
-| 模型相關流程 | 只對假的 OpenAI 相容伺服器測試 |
-| 真實 VLM 的輸出品質與 JSON 穩定度 | 未驗證 |
-| Ollama、LM Studio 對結構化輸出的相容性 | 未驗證 |
-| faster-whisper 轉錄（`vpp/audio.py`） | 從未實際執行 |
+| 真實模型的完整流程 | 已在 Windows（RTX 4060 Ti 8 GB、LM Studio、Qwen2.5-VL 7B）跑通一支 35.5 秒短片，G1–G7 全數 PASS |
+| 輸出內容是否正確 | 未量測；已知有錯誤描述，Gate 抓不到。需要 golden set（標註中） |
+| 結構化輸出的相容性 | LM Studio 可用；Ollama 未驗證 |
+| 長片與 `two_pass`、faster-whisper 轉錄（`vpp/audio.py`） | 未對真實素材執行 |
+
+細節與接下來的工作見 [`docs/HANDOVER.md`](docs/HANDOVER.md)。
 
 ## 安裝
 

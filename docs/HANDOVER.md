@@ -6,15 +6,15 @@
 
 ## 1. 一句話現況
 
-程式功能齊全、140 個測試在三個平台通過，但**從未對真實模型跑過**。下一件事是在 Windows 機器上跑第一支真實短片（步驟見第 9 節）。
+程式功能齊全、156 個測試在三個平台通過，**已在 Windows 上對真實模型跑通一支 35.5 秒的短片（clip02），G1–G7 全數 PASS**。但 Gate 只檢查結構與一致性，內容仍有明顯錯誤；下一件事是完成 clip02 的人工標註，取得第一個可以量內容正確性的數字（步驟見第 9 節）。
 
 | 項目 | 狀態 |
 |---|---|
 | Repo | `tsengeagle/video-perf-pipeline`；2026-12-07 由 `vedio-perf-pipeline` 更名，舊網址會自動轉址 |
-| 程式碼位置 | `main`；PR #1（全部程式）與 PR #2（文件修正）皆已於 2026-12-07 合併，目前沒有開著的 PR |
+| 程式碼位置 | `main`；PR #1–#11 皆已合併，目前沒有開著的 PR |
 | CI | `main` 的最新 commit 在 Ubuntu、macOS、Windows 全部通過 |
-| 真實執行 | 尚未進行；等待 Windows 機器上的第一次結果 |
-| Golden set | 尚未建立；`golden/` 下只有說明文件 |
+| 真實執行 | 2026-12-07 在 Windows（RTX 4060 Ti 8 GB、32 GB RAM、LM Studio）完成第一次；結果見 9.1 |
+| Golden set | 建立中。clip02 的影片已備妥、標註頁已產生，**標註尚未完成**；`golden/manifest.yaml` 與 `golden/clip02.yaml` 還在 Windows 機器上未提交（見 9.2） |
 
 已具備的能力：
 
@@ -22,9 +22,9 @@
 |---|---|
 | 觀察 | 場景偵測、兩階段取樣、依影格上限切分、截斷時自動切半重試、原片關鍵幀、Shot 與 Beat 編號 |
 | 音訊 | 語音逐字稿與停頓（faster-whisper）、有聲音／靜音時間軸（ffmpeg） |
-| 文字階段 | 生成卡、完整表演短文、一致性審查 |
+| 文字階段 | 生成卡、完整表演短文、一致性審查（可指定獨立的審查模型，可選擇對照證據影格） |
 | 治理 | G1–G7 總表與 DoD、檢查點與續跑、五種模型結果狀態 |
-| 評測 | 縮圖總表、標註校驗、單支與批次評分、兩次結果比較、人工覆核檔、管線健康度指標 |
+| 評測 | 標註頁、縮圖總表、標註校驗、單支與批次評分、兩次結果比較、人工覆核檔、管線健康度指標 |
 | 操作 | 環境檢查（含實際看圖測試）、資料夾批次執行、中間檔清理 |
 
 ### 接手時先確認
@@ -41,8 +41,13 @@
 |---|---|---|
 | 目標硬體 | Mac mini 32 GB；VLM 以原生 Ollama 或 LM Studio 執行 | 使用者指定 |
 | 後端的啟動與模型載入 | 不由 `vpp` 處理，只寫在 README | 管線維持後端中立，只認 OpenAI 相容端點；各後端的啟動與載入方式不同 |
-| 首次驗證硬體 | Windows，NVIDIA 顯卡 8 GB VRAM | Mac mini 暫時無法使用；8 GB 偏緊，參數要保守 |
-| 起步模型 | `qwen2.5vl:7b` | 兩台機器都放得下；更大的模型待 golden set 比較 |
+| 首次驗證硬體 | Windows，RTX 4060 Ti 8 GB VRAM、32 GB RAM | Mac mini 暫時無法使用；8 GB 偏緊，參數要保守 |
+| 首次驗證的後端 | LM Studio | 該機器的網路連不上 Ollama 的模型下載主機，Hugging Face 可用 |
+| 起步模型 | Qwen2.5-VL 7B（實際使用 `qwen2.5-vl-7b-instruct-abliterated`，Q4_K_S） | 兩台機器都放得下；更大的模型待 golden set 比較 |
+| 視窗不跨剪接點 | 每個鏡頭各自切視窗 | 模型一次只看同一個鏡頭的影格，beat 就不會跨越剪接點（PR #6） |
+| 重試時告知原因 | 回覆未通過校驗時，把上次的回覆與錯誤訊息附在重試請求中 | 盲目重試常重犯同樣的錯；clip02 生成卡由 12/13 提升到 13/13（單次比較） |
+| 審查模型 | `review.llm` 可獨立指定；`review.frames` 可讓它對照證據影格 | 讓不同的模型檢查觀察結果，避免同一個模型審查自己（PR #9、#10） |
+| 標註方式 | 人看影片獨立標註；標註頁只預先標出剪接點候選，不預填模型的 beat | 預填會讓標註被模型的切法帶著走，量出來的數字偏樂觀 |
 | 片長 | 會超過 5 分鐘 | 所以切分單位是「每次呼叫的影格數」而不是秒數 |
 | 平台 | Windows、macOS、Linux 原生；不用 Docker | 使用者要求跨平台；macOS 的容器用不到 GPU |
 | 雲端與地端 | 流程完全一致，只差模式提示詞；雲端也上傳影格 | 使用者明確決定 |
@@ -78,7 +83,7 @@ flowchart TD
     OBS --> E[eval score + 人工覆核]
 ```
 
-觀察階段是唯一看影格的階段。生成卡、短文、審查都是純文字，讀 `observation.json`。
+觀察階段是唯一從影片取樣影格的階段。生成卡、短文、審查讀 `observation.json`；其中審查在 `review.frames` 開啟時會另外附上已存下來的證據幀，其餘都是純文字。
 
 ### 模組
 
@@ -115,7 +120,7 @@ flowchart TD
 3. **全片每一秒都有歸屬。** `two_pass` 的非轉折區段走粗讀，不會跳過；粗掃失敗的區段改精讀。
 4. **檢查點以輸入為鍵。** 觀察用整體指紋；生成卡、短文、審查用各自的鍵（提示詞、模型、觀察內容雜湊）。輸入一變就不沿用。
 5. **不能判定就不是 PASS。** 沒執行的階段是 BLOCKED；後續階段的結果過期時視同沒執行。
-6. **模型結果與傳輸錯誤分開處理。** 傳輸錯誤重試；拒答與截斷不重試；無法解析的回覆有限次重試後標 INVALID 並保留原文。
+6. **模型結果與傳輸錯誤分開處理。** 傳輸錯誤重試；拒答與截斷不重試；無法解析或未通過校驗的回覆有限次重試（重試時附上上次的回覆與錯誤原因），仍失敗就標 INVALID 並保留原文。
 7. **兩種模式共用同一條程式路徑。** 模式只決定載入 `prompts/modes/` 下哪個檔案。
 8. **寫檔都是原子的，文字一律 UTF-8，外部指令不經 shell。** 這是跨平台與續跑的基礎。
 
@@ -141,19 +146,33 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 | Windows 檔名不能含 `<` `>` | 測試改用其他特殊字元 |
 | Windows 的 `time.monotonic()` 約 16 毫秒才跳一次，快速呼叫會量到 0 | 模型呼叫耗時改用 `time.perf_counter()` |
 
-## 6. 尚未驗證
+## 6. 驗證狀態
+
+已在真實環境確認（Windows、LM Studio、clip02，皆為少數幾次執行的結果）：
+
+| 項目 | 結果 |
+|---|---|
+| 真實 VLM 能否輸出觀察 JSON | 可以。15 個視窗全部 OK，13 個 beat，沒有 beat 跨越剪接點 |
+| 模型是否讀得到影格 | `vpp doctor` 的 model test 對 `qwen2.5-vl-7b-instruct-abliterated` 與 `google/gemma-4-e4b` 都通過 |
+| `response_format: json_schema` 在 LM Studio | 可用（上述兩個模型） |
+| 生成卡、短文、審查、Gate | 跑通；13/13 張卡 OK，G1–G7 PASS，DoD 達成 |
+| 場景偵測 | clip02 的 5 個剪接點人工看過皆為真的硬切；門檻由 0.3 降到 0.05 結果不變 |
+| README 的 Windows 安裝步驟 | Python、ffmpeg、虛擬環境、`pip install -e` 可用；Ollama 那兩行在該機器的網路下無法下載模型 |
+
+仍未驗證：
 
 | 項目 | 風險 | 怎麼驗證 |
 |---|---|---|
-| 真實 VLM 能否穩定輸出觀察 JSON | 高；欄位多，7B 模型可能常 INVALID 或 TRUNCATED | 跑短片看 `health.json` 的狀態分布、`answer_retries` 與 `windows_split` |
-| 模型是否真的讀得到影格 | 中 | `vpp doctor` 的 model test（左紅右藍測試圖） |
-| `response_format: json_schema` 在 Ollama、LM Studio 的相容性 | 中；不支援時整批 FAILED | `vpp doctor` 的 model test 會實測並提示是否改成 `none` |
+| 觀察內容是否正確 | 高；已看到錯誤描述、相鄰 beat 重複、角色代號互換（見 9.1） | golden set 評分加人工覆核 |
+| 觀察階段在 context 16384 下的行為 | 中；clip02 的觀察是在 LM Studio 自動載入（context 128000）時跑的，之後只有文字階段在 16384 下跑過 | 以 16384 重跑觀察，確認沒有輸入被截掉、並記錄耗時 |
+| `response_format: json_schema` 在 Ollama 的相容性 | 中；不支援時整批 FAILED | `vpp doctor` 的 model test |
 | Ollama 的 context 長度 | 中；據我所知 OpenAI 相容端點無法在請求中設定 `num_ctx`，超量會被靜默截斷，**此點未查證** | 比較 8 張與 16 張影格的結果品質 |
-| `audio.py` | 中；從未執行，參數沿用草稿 | 用有語音的短片跑一次 |
+| `audio.py` | 中；從未執行，參數沿用草稿 | 用有語音的短片跑一次（Tears of Steel 為英語，設 `audio.language: en`） |
+| `two_pass` 與長片 | 中；真實模型只跑過 35.5 秒的 `fixed` | 跑 clip03（整支 Tears of Steel） |
 | 靜音門檻 -35 dB | 低；有配樂或環境音的影片可能整段判為有聲音 | 看 `sound_activity.json` 是否合理 |
-| 截斷後切半重試的實際效果 | 低；邏輯已測，但真實模型截斷的樣態未知 | 看 `windows_split` 與切半區間的描述是否連貫 |
-| `winget` 套件名稱 | 低；README 的 Windows 步驟未在真機驗證 | 安裝時確認，找不到就用官網安裝程式 |
-| 場景門檻 0.3 | 低；可調 | golden set 的 `shot_precision`、`shot_recall` |
+| 截斷後切半重試的實際效果 | 低；邏輯已測，clip02 沒有觸發 | 看 `windows_split` 與切半區間的描述是否連貫 |
+| 重試時告知原因 | 低；真實模型只在生成卡階段觸發過 | 觀察與審查階段出現 INVALID 時看重試是否修正 |
+| 標註頁以 `file://` 開啟時的存檔對話框 | 低；只透過本機 HTTP 伺服器在 Chrome 實測過，失敗時會退回下載 | 實際標註時確認 |
 | 提示詞品質 | 未知 | golden set 加人工覆核 |
 
 ## 7. 已知限制
@@ -187,19 +206,58 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 
 ## 9. 接下來的工作
 
-依序進行，前一步的結果決定後一步怎麼做。程式面已沒有不依賴真實結果的待辦。
+依序進行，前一步的結果決定後一步怎麼做。
 
-### 9.1 第一次真實執行（Windows，NVIDIA 8 GB）
+### 9.1 第一次真實執行的結果（2026-12-07，已完成）
 
-安裝步驟見 README 的「Windows（PowerShell）逐步」，直接使用 `main`。
+環境：Windows 11、RTX 4060 Ti 8 GB、32 GB RAM、LM Studio、`qwen2.5-vl-7b-instruct-abliterated`、`MODE_LOCAL_RAW`、`fixed` 取樣 2 FPS、每次 8 張影格、縮圖寬 512、語音轉錄關閉。素材 clip02 是 Tears of Steel 的 117.0–152.5 秒，重新編碼為 H.264 的 mp4。
+
+| 階段 | 結果 |
+|---|---|
+| 觀察 | 15 個視窗全部 OK，13 個 beat，6 個鏡頭，沒有 beat 跨越剪接點 |
+| 生成卡 | 13/13 OK（含告知原因的重試；盲目重試時為 12/13） |
+| Gate | G1–G7 全部 PASS，DoD 達成 |
+
+過程中發現並修正的問題：
+
+| PR | 問題 | 修正 |
+|---|---|---|
+| #4 | 沒有肢體接觸的 beat，生成卡的 `contact_mechanics` 留空，17 張有 10 張 INVALID | 提示詞規定沒有接觸時的寫法。第一版在提示詞放了例句，結果每張卡都照抄成捏造的事實；例句已移除 |
+| #5 | 驗收條件的證據幀一次列多個 ID 會被整筆丟掉，或缺證據、缺時間範圍，G7 不過 | 保留清單中存在的影格；回覆不可驗收時重試 |
+| #6 | 視窗跨越剪接點，模型把兩個鏡頭寫成一個 beat，G5 不過 | 每個鏡頭各自切視窗 |
+| #7 | 重試時模型不知道錯在哪，重犯同樣的錯 | 重試請求附上上次的回覆與校驗錯誤 |
+| #8 | LM Studio 自動載入用了 context 128000、parallel 4，佔用約 20 GB，執行兩度因記憶體不足被中止 | 只改文件：README 說明如何明確載入（context 16384、parallel 1）。管線不負責啟動後端 |
+| #9、#10 | 同一個 7B 模型審查自己的觀察，G4 在兩次執行間會翻轉 | `review.llm` 與 `review.frames` |
+| #11 | 標註時很難把時間對回影片 | 標註頁 `vpp annotate`、術語表 |
+
+**Gate 全綠不代表內容正確。** 這次結果中已看到、Gate 抓不到的問題：
+
+- 錯誤描述：最後一個鏡頭畫面中有一個沒人碰的果汁盒，觀察寫成角色「開始吃手邊的零食」；另有兩個 beat 寫「頭部和身體被桌子遮擋」，但影格中臉與上半身清楚可見。
+- 相鄰 beat 的描述幾乎相同（視窗重疊的部分沒有被去重）。
+- 角色代號在不同視窗之間互換。
+- 生成卡的 `time_range` 格式不一致，部分欄位直接照抄提示詞中的佔位文字。
+
+以上都是少數幾次執行看到的現象，還沒有數字；處理順序等 golden set 的結果決定（見 9.4）。
+
+該機器上的檔案（不在 repo）：
+
+| 路徑 | 內容 |
+|---|---|
+| `~/videos/tears-of-steel/tears_of_steel_720p.mov` | 原片，734 秒，1280×534，24 FPS |
+| `~/videos/tears-of-steel/clip02.mp4` | golden set 的 clip02 |
+| `~/videos/tears-of-steel/clip02_main/run-19a62b96a6b5/` | 目前最新的完整執行結果；同層的 `review_*`、`cards_blind_retry` 是比較用的備份 |
+| `~/videos/tears-of-steel/clip02_annotate/index.html` | clip02 的標註頁 |
+| `config.yaml`（repo 根目錄，已列入 `.gitignore`） | 上述設定 |
+
+在新機器或新素材上做第一次執行時，照下面的步驟。
 
 第一次用保守設定，一次只引入一個變數：
 
 ```yaml
 llm:
-  api_base: "http://localhost:11434/v1"
+  api_base: "http://localhost:11434/v1"   # LM Studio：http://localhost:1234/v1
   api_key: "local-no-key-needed"
-  model: "qwen2.5vl:7b"
+  model: "qwen2.5vl:7b"                   # 填後端實際的模型名稱
   max_frames_per_call: 8
   max_tokens: 4096
 prompt_mode: "MODE_LOCAL_RAW"   # 或 MODE_CLOUD_SFW
@@ -229,7 +287,7 @@ audio:
 | `model test` 顏色答錯 | 模型不支援影像，或載入了純文字版本 | 確認模型名稱 |
 | 區間全部 FAILED | 連線、逾時或後端錯誤 | 看 `windows/w0001.json` 的 `detail`；逾時就調高 `llm.timeout` |
 | `windows_split` 偏高或仍有 TRUNCATED | 每次影格太多或輸出上限太低 | `max_frames_per_call` 降到 4，或調高 `max_tokens` |
-| INVALID 偏多 | 模型寫不出約定的 JSON | 看檢查點的 `raw`；若是格式小錯，考慮精簡觀察格式（見 9.2） |
+| INVALID 偏多 | 模型寫不出約定的 JSON | 看檢查點的 `raw`；若是格式小錯，考慮精簡觀察格式（見 9.5） |
 | 描述只涵蓋部分影格，或 JSON 殘缺但沒有標 TRUNCATED | 後端 context 長度不足，輸入被靜默截掉 | 查 Ollama 的 context 長度設定並調高；降低影格數 |
 | `rejected_references` 偏高 | 模型編造影格 ID | 降低影格數；檢查提示中的影格標籤是否清楚 |
 | 速度極慢 | 模型退到 CPU | 確認 Ollama 使用 GPU；降低影格數與縮圖寬度 |
@@ -237,30 +295,41 @@ audio:
 
 回報時請附：`vpp doctor` 的輸出、`health.json`、`gates.md`、`report.md`；有非 OK 的區間再附對應的 `windows/wNNNN.json`。
 
-### 9.2 穩定度調整
+### 9.2 完成 clip02 的標註（下一步，需要人工）
 
-依 9.1 的狀態分布調整參數。若 INVALID 仍多，依序考慮：
+1. 用 Chrome 或 Edge 開啟 clip02 的標註頁（沒有就在 repo 根目錄執行 `vpp annotate <clip02.mp4 的路徑>`），照 `golden/README.md` 標完，存成 `golden/clip02.yaml`。
+2. `golden/manifest.yaml` 中 clip02 的 `source` 目前寫「授權待確認」。Tears of Steel 據記憶為 CC BY 3.0（© Blender Foundation | mango.blender.org），**未能查證**（官方網站拒絕自動化讀取）；請人工確認後改掉。
+3. `vpp golden check golden`。
+4. `vpp eval score --golden golden/clip02.yaml --pred <執行目錄>/observation.json --out eval/clip02 --reviews golden/reviews/clip02.yaml`，再依 `golden/README.md` 做人工覆核。
+5. 把 `golden/manifest.yaml`、`golden/clip02.yaml`、`golden/reviews/clip02.yaml` 開 PR 提交。
 
-1. 把 `keyframes`、`camera`、`setting` 從觀察的必要輸出降為選填，或拆成第二次呼叫。
-2. 把觀察拆成「先列 beat 起訖」與「再逐個描述」兩次呼叫。
-3. 換更大的模型（Mac mini 32 GB 才有空間）。
+標註不是一次定案：已存的標註檔重新產生標註頁時會被讀回來，可以分次做、事後修。標註頁的 JavaScript 沒有自動化測試，只有人工在 Chrome 實測；Python 測試涵蓋頁面內嵌的資料與存檔格式。改動 `annotate.html` 後要在瀏覽器手動走一遍。
 
-每一項都要用 golden set 比較前後，不要只憑單次觀感。
+### 9.3 補齊 golden set
 
-### 9.3 建立 golden set
+| id | 內容 | 狀態 |
+|---|---|---|
+| clip01 | 單一鏡頭、兩人有肢體接觸的短片 | 素材尚未取得，需自備（clip02 幾乎沒有接觸，量不到 `contact`） |
+| clip02 | 含剪接的對戲（Tears of Steel 片段） | 影片備妥，標註中 |
+| clip03 | 超過 5 分鐘的長片（整支 Tears of Steel，`two_pass`） | 原片已下載，尚未執行與標註 |
 
-三支 SFW 短片：單鏡雙人接觸、含剪接的對戲、超過 5 分鐘的長片。流程見 `golden/README.md`（`vpp annotate` 產生標註頁 → 邊看影片邊標、存成標註檔 → `vpp golden check`）。用語見 `docs/GLOSSARY.md`。
-
-標註頁的 JavaScript 沒有自動化測試，只有人工在 Chrome 實測；Python 測試涵蓋頁面內嵌的資料與存檔格式。改動 `annotate.html` 後要在瀏覽器手動走一遍。
+用語見 `docs/GLOSSARY.md`。
 
 ### 9.4 取得基準
 
 跑 `vpp eval batch golden --config config.yaml --out eval/baseline`，完成第一輪人工覆核後再跑一次。之後任何調整都用 `vpp eval compare` 對照兩份 `summary.json`。
 
+只有 clip02 一支時數字很粗，只能看出明顯的差距；7B 模型的結果每次執行都不同，比較時同一設定至少跑數次。
+
 ### 9.5 視基準結果再做
 
+依 golden set 的數字決定先後，每一項都要比較前後，不要只憑單次觀感，一次只改一個變數。
+
+- 觀察品質：錯誤描述、相鄰 beat 重複、角色代號互換（見 9.1）。可考慮的方向依序是調整提示詞、把觀察拆成「先列 beat 起訖」與「再逐個描述」兩次呼叫、換更大的模型。
+- 審查模型：比較純文字審查、`review.frames` 搭配 `google/gemma-4-e4b`、以及 27B 的視覺模型（8 GB VRAM 放不下，速度未量），看誰指出的問題與標註相符。
+- 生成卡：`time_range` 格式、照抄佔位文字。
+- 以 context 16384 重跑觀察並記錄耗時；開啟語音轉錄跑一次。
 - 校正 `scene_threshold`、`silence_db`、`max_frames_per_call` 的預設值。
-- 調整提示詞。
 - 在 Mac mini 上重跑同一份 golden set，並比較更大的 VLM。
 - 訂出各指標的合格門檻，寫成本機 Gate。
 
@@ -271,7 +340,9 @@ audio:
 | 調整提示詞 | `vpp/prompts/*.md` | 觀察與粗掃的提示詞屬於指紋，改了會開新的執行目錄；其他提示詞只讓對應階段重跑 |
 | 調整兩種模式的差異 | `vpp/prompts/modes/` | `MODE_X.md` 用於觀察與短文，`MODE_X.cards.md` 用於生成卡 |
 | 新增觀察欄位 | `schema.py`、`prompts/observe.md`、`assemble.py` | 假伺服器的預設回覆在 `tests/fake_llm.py` |
-| 新增設定欄位 | `config.py` | 不影響模型輸入輸出的欄位要加進 `_FINGERPRINT_EXCLUDE` |
+| 新增設定欄位 | `config.py` | 不影響觀察階段輸入輸出的欄位（例如整個 `cards`、`review` 區塊）要加進 `_FINGERPRINT_EXCLUDE` |
+| 換審查模型或讓它看畫面 | 設定檔的 `review.llm`、`review.frames` | 只重跑審查；對照畫面的提示詞在 `prompts/review_frames.md` |
+| 調整標註頁 | `vpp/annotate.html`、`vpp/annotate.py` | 存檔格式要與 `golden.py` 的 `Annotation` 一致；改完在瀏覽器手動測 |
 | 新增 Gate 規則 | `gates.py` | 理由欄要寫明檢查了什麼、沒檢查什麼 |
 | 新增模型結果狀態 | `llm.py` 的 `_interpret` | 同時更新 `gates.py` 對該狀態的 PASS、FAIL、BLOCKED 歸類 |
 | 新增指令 | `cli.py` | 錯誤統一轉成結束碼 1；有缺口用 2 |
