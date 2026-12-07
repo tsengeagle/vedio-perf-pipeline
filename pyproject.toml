@@ -1,0 +1,15 @@
+[project]
+name = "vpp"
+version = "0.1.0"
+description = "Video performance analysis pipeline"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.6", "pyyaml>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["vpp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

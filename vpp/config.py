@@ -1,0 +1,79 @@
+"""Validated pipeline configuration and the fingerprint used to key checkpoints."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Literal, Optional
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
+
+# Fields that do not change what the model is asked or what it sees.
+_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout"}}
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LLMConfig(_Strict):
+    api_base: str
+    api_key: str = "local-no-key-needed"
+    model: str
+    temperature: float = Field(0.2, ge=0.0, le=2.0)
+    max_tokens: int = Field(4096, gt=0)
+    timeout: float = Field(300, gt=0)
+    # Hard cap on images per request; the only backend-specific sizing knob.
+    max_frames_per_call: int = Field(16, gt=0)
+
+
+class SamplingConfig(_Strict):
+    strategy: Literal["fixed", "two_pass"] = "two_pass"
+    coarse_fps: float = Field(0.5, gt=0)
+    fine_fps: float = Field(2.0, gt=0)
+    chunk_seconds: float = Field(25.0, gt=0)
+    overlap_seconds: float = Field(2.0, ge=0)
+    vlm_image_max_width: int = Field(768, gt=0)
+
+    @model_validator(mode="after")
+    def _check(self) -> "SamplingConfig":
+        if self.overlap_seconds >= self.chunk_seconds:
+            raise ValueError("overlap_seconds must be smaller than chunk_seconds")
+        if self.fine_fps < self.coarse_fps:
+            raise ValueError("fine_fps must not be lower than coarse_fps")
+        return self
+
+
+class AudioConfig(_Strict):
+    enabled: bool = True
+    model_size: str = "large-v3-turbo"
+    device: Literal["cpu", "cuda", "auto"] = "cpu"
+    compute_type: str = "int8"
+    language: Optional[str] = None
+    min_pause_seconds: float = Field(1.0, gt=0)
+
+
+class PipelineConfig(_Strict):
+    llm: LLMConfig
+    prompt_mode: PromptMode
+    sampling: SamplingConfig = SamplingConfig()
+    audio: AudioConfig = AudioConfig()
+
+
+def load_config(path: str | Path) -> PipelineConfig:
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return PipelineConfig.model_validate(data)
+
+
+def fingerprint(cfg: PipelineConfig, **extra: str) -> str:
+    """Hash of everything that affects model input/output.
+
+    `extra` carries inputs that live outside the config, e.g. the source
+    video hash and the prompt file hash.
+    """
+    payload = {"config": cfg.model_dump(exclude=_FINGERPRINT_EXCLUDE), "extra": extra}
+    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
