@@ -227,3 +227,18 @@ def test_merge_beats_only_treats_beats_inside_the_overlap_as_repeats():
     # Different initiators are different beats even in the overlap.
     kept = merge_beats([beat(9.5, 1, 10.0), beat(10.0, 2, 20.0, initiator="B")])
     assert len(kept) == 2
+
+
+def test_one_frame_beat_does_not_run_past_the_end_of_its_window():
+    from vpp.assemble import resolve_observation
+    from vpp.schema import Observation
+
+    obs = Observation.model_validate({
+        "characters": [], "shot_cuts": [],
+        "beats": [{"start_frame": "F0001", "end_frame": "F0001", "initiator": None, "desc": "d", "keyframes": []}],
+    })
+    # A 0.3-second shot sampled at 2 FPS has one frame; the next shot starts at 2.875s.
+    beat = resolve_observation(obs, {"F0001": 2.575}, 2.0, 1, limit=2.875)["beats"][0]
+    assert (beat["start"], beat["end"]) == (2.575, 2.875)
+    beat = resolve_observation(obs, {"F0001": 2.0}, 2.0, 1, limit=4.0)["beats"][0]
+    assert beat["end"] == 2.5  # one sampling step when there is room

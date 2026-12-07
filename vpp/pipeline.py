@@ -16,10 +16,11 @@ from .parsing import ParseError, extract_json
 from .planning import (
     Interval,
     coverage_gaps,
-    fixed_chunks,
+    fixed_chunks_by_shot,
     frame_timestamps,
     normalize_intervals,
     plan_two_tier,
+    split_at_cuts,
     split_by_frame_budget,
 )
 from .schema import CoarseScan, Observation
@@ -27,6 +28,8 @@ from .timeline import build_timeline, slice_timeline, sound_activity
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
 Transcriber = Callable[[Path, object], list]
+# Part of the run fingerprint: a change to how windows are laid out must not reuse an older plan.
+PLANNER = "per-shot"
 
 
 @dataclass
@@ -190,7 +193,7 @@ def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff, c
         return [Interval(**item) for item in cached]
     samp = cfg.sampling
     if samp.strategy == "fixed":
-        plan = fixed_chunks(info.duration, samp.chunk_seconds, samp.overlap_seconds)
+        plan = fixed_chunks_by_shot(info.duration, samp.chunk_seconds, samp.overlap_seconds, cuts or [])
     else:
         whole = Interval(0.0, round(info.duration, 3), "", "coarse")
         raw: list[dict] = []
@@ -214,7 +217,8 @@ def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff, c
         # A cut is always worth a close look on both sides.
         raw += [{"start": cut - 1.0, "end": cut + 1.0, "reason": "剪接點"} for cut in cuts or []]
         fine, _ = normalize_intervals(raw, info.duration, samp.chunk_seconds)
-        plan = plan_two_tier(fine, info.duration, samp.chunk_seconds)
+        # One request never spans a cut, so a beat cannot run from one shot into the next.
+        plan = split_at_cuts(plan_two_tier(fine, info.duration, samp.chunk_seconds), cuts or [])
     store.write_json(cache, [asdict(iv) for iv in plan])
     return plan
 
@@ -266,7 +270,7 @@ def run(
     info = media.probe(video)
     prompts = load_prompts(cfg.prompt_mode)
     video_sha = store.sha256_file(video)
-    fp = fingerprint(cfg, video_sha=video_sha, prompt_sha=prompts["sha"])
+    fp = fingerprint(cfg, video_sha=video_sha, prompt_sha=prompts["sha"], planner=PLANNER)
     out_root = Path(out_root) if out_root else video.parent / f"{video.stem}_output"
     run_dir = store.open_run(out_root, fp, {"video": video.name, "video_sha256": video_sha})
     log(f"[init] {video.name} {info.duration:.2f}s -> {run_dir}")
@@ -316,7 +320,8 @@ def run(
         if record["status"] != llm.OK:
             continue
         resolved = resolve_observation(
-            Observation.model_validate(record["observation"]), record["frames"], record["fps"], record["n"]
+            Observation.model_validate(record["observation"]), record["frames"], record["fps"], record["n"],
+            limit=record["end"],
         )
         beats += resolved["beats"]
         cuts += resolved["shots"]
