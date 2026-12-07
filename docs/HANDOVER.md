@@ -40,6 +40,7 @@
 | 決策 | 內容 | 理由 |
 |---|---|---|
 | 目標硬體 | Mac mini 32 GB；VLM 以原生 Ollama 或 LM Studio 執行 | 使用者指定 |
+| 後端的啟動與模型載入 | 不由 `vpp` 處理，只寫在 README | 管線維持後端中立，只認 OpenAI 相容端點；各後端的啟動與載入方式不同 |
 | 首次驗證硬體 | Windows，NVIDIA 顯卡 8 GB VRAM | Mac mini 暫時無法使用；8 GB 偏緊，參數要保守 |
 | 起步模型 | `qwen2.5vl:7b` | 兩台機器都放得下；更大的模型待 golden set 比較 |
 | 片長 | 會超過 5 分鐘 | 所以切分單位是「每次呼叫的影格數」而不是秒數 |
@@ -230,6 +231,7 @@ audio:
 | 描述只涵蓋部分影格，或 JSON 殘缺但沒有標 TRUNCATED | 後端 context 長度不足，輸入被靜默截掉 | 查 Ollama 的 context 長度設定並調高；降低影格數 |
 | `rejected_references` 偏高 | 模型編造影格 ID | 降低影格數；檢查提示中的影格標籤是否清楚 |
 | 速度極慢 | 模型退到 CPU | 確認 Ollama 使用 GPU；降低影格數與縮圖寬度 |
+| 速度極慢但 GPU 滿載，或系統記憶體被吃光、執行被中止 | 後端載入模型時 context 長度過大（LM Studio 自動載入實測為 128000、parallel 4，佔用約 20 GB） | 照 README「準備後端：啟動與載入模型」明確載入，用 `lms ps` 確認 |
 
 回報時請附：`vpp doctor` 的輸出、`health.json`、`gates.md`、`report.md`；有非 OK 的區間再附對應的 `windows/wNNNN.json`。
 

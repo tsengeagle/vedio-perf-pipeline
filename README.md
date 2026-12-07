@@ -33,7 +33,7 @@ cp config.example.yaml config.yaml     # config.yaml 已列入 .gitignore
 vpp doctor --config config.yaml
 ```
 
-`vpp doctor` 逐項回報 PASS 或 FAIL，全部通過再往下。VLM 後端（Ollama 或 LM Studio）要先在本機啟動並載入模型。
+`vpp doctor` 逐項回報 PASS 或 FAIL，全部通過再往下。VLM 後端（Ollama 或 LM Studio）要先在本機啟動並載入模型，做法見「準備後端：啟動與載入模型」。
 
 其中「model test」會送一張左紅右藍的測試圖給模型，確認它看得到圖、且後端接受設定的 `response_format`；不接受時會直接提示該改成 `"none"`。不想送出請求可加 `--skip-model-test`。
 
@@ -58,6 +58,38 @@ vpp run C:\path\to\clip.mp4 --config config.yaml --full
 
 - `Activate.ps1` 被執行原則擋下時，先執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
 - 音訊轉錄預設用 CPU（`audio.device: cpu`），不需要另外安裝 CUDA 函式庫。
+- 改用 LM Studio 時，略過 Ollama 那兩行，照下一節準備後端。
+
+### 準備後端：啟動與載入模型
+
+`vpp` 只呼叫 OpenAI 相容端點，不會啟動伺服器，也不會載入、切換或卸載模型。這些要在執行前自己做好，`vpp doctor` 只負責確認端點連得上、模型看得到圖。
+
+載入時最需要留意的是 context 長度與同時處理的請求數。兩者決定後端佔用多少記憶體，而後端的預設值未必適合你的機器。
+
+LM Studio（已在 Windows、RTX 4060 Ti 8 GB、32 GB RAM 上實測）：
+
+```powershell
+lms server start
+lms load qwen2.5-vl-7b-instruct-abliterated -c 16384 --parallel 1 --gpu max --identifier qwen2.5-vl-7b-instruct-abliterated -y
+lms ps        # CONTEXT 與 PARALLEL 兩欄要符合上面的設定
+```
+
+- `--identifier` 要和 `config.yaml` 的 `llm.model` 相同。
+- 不要等第一次請求讓 LM Studio 自動載入。實測它用了 context 128000、parallel 4，`llama-server` 佔用約 20 GB 記憶體，執行中途因系統記憶體不足被中止。改成上面的設定後，同一支短片的生成卡每次呼叫從 40–60 秒變成約 16 秒（單次比較，未控制其他變因）。
+- `vpp` 一次只送一個請求，`--parallel` 設 1 即可。
+- context 太小時輸入會被截掉。16384 已用生成卡階段實測可用；觀察階段（`max_frames_per_call: 8`、`vlm_image_max_width: 512`）在這個設定下尚未重跑確認。若描述只涵蓋部分影格，先檢查這裡。
+- context 長度不在執行指紋內。改了它之後要比較結果，請用 `--out` 指到另一個輸出目錄，否則會沿用舊的檢查點。
+
+Ollama 的 context 長度設定方式不同，尚未在真機驗證，見 `docs/HANDOVER.md` 第 6 節。
+
+文字階段使用另一個模型（`cards.llm`）時，VRAM 不夠同時放兩個模型的機器要分兩次執行，中間自己換模型：
+
+```powershell
+vpp run clip.mp4 --config config.yaml          # 觀察，用 llm.model
+lms unload --all
+lms load <文字模型> -c 16384 --parallel 1 --gpu max --identifier <cards.llm.model> -y
+vpp run clip.mp4 --config config.yaml --full   # 觀察沿用檢查點，只跑生成卡、短文、審查
+```
 
 ## 快速開始
 
@@ -74,6 +106,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | 區間全部 FAILED，原因含 HTTP 400 | 後端不接受結構化輸出，設定 `llm.response_format: "none"` |
 | `health.json` 的 `windows_split` 偏高，或 INVALID 偏多 | 調低 `llm.max_frames_per_call`（例如 8），或調高 `llm.max_tokens` |
 | 剪接點誤判多 / 漏判多 | 調高 / 調低 `sampling.scene_threshold` |
+| 速度極慢，或系統記憶體被吃光 | 後端載入模型時的 context 長度過大；見「準備後端：啟動與載入模型」 |
 | 找不到 faster-whisper | `pip install -e ".[audio]"`，或設定 `audio.enabled: false` |
 
 ## 指令
