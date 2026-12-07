@@ -1,0 +1,214 @@
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from fake_llm import FakeLLM, default_behaviour, reply
+from vpp import pipeline
+from vpp.cli import main
+from vpp.config import PipelineConfig
+
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+
+@pytest.fixture(scope="module")
+def clip(tmp_path_factory):
+    path = tmp_path_factory.mktemp("v") / "片段.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=6:size=320x240:rate=10",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+    return path
+
+
+@pytest.fixture
+def server():
+    fake = FakeLLM()
+    yield fake
+    fake.close()
+
+
+def make_cfg(server, **over):
+    data = {
+        "llm": {"api_base": server.url, "model": "fake", "max_frames_per_call": 4, "max_retries": 2},
+        "prompt_mode": "MODE_CLOUD_SFW",
+        "sampling": {"strategy": "fixed", "coarse_fps": 0.5, "fine_fps": 1.0,
+                     "chunk_seconds": 6, "overlap_seconds": 1, "vlm_image_max_width": 160},
+        "audio": {"enabled": False},
+    }
+    for key, value in over.items():
+        data[key] = {**data[key], **value} if isinstance(value, dict) else value
+    return PipelineConfig.model_validate(data)
+
+
+def go(clip, cfg, out, **kw):
+    return pipeline.run(clip, cfg, out, log=lambda _: None, backoff=0, **kw)
+
+
+def load(run_dir, name):
+    return json.loads((run_dir / name).read_text(encoding="utf-8"))
+
+
+def test_full_run_produces_evidence_backed_output(clip, server, tmp_path):
+    run_dir, health = go(clip, make_cfg(server), tmp_path)
+    # 6 frames at 1 FPS, budget 4, 1 frame overlap -> windows 0-4s and 3-6s.
+    assert [r["frame_ids"] for r in server.requests] == [
+        ["F0001", "F0002", "F0003", "F0004"], ["F0005", "F0006", "F0007"]]
+    assert all(r["images"] == len(r["frame_ids"]) for r in server.requests)
+    assert "MODE_CLOUD_SFW" in server.requests[0]["system"]
+    assert server.requests[0]["body"]["response_format"]["type"] == "json_schema"
+    # Later windows are told who is who and how the previous window ended.
+    assert "A：red shirt" in server.requests[1]["user_text"]
+    assert "state after F0004" in server.requests[1]["user_text"]
+    assert "未讀取" in server.requests[0]["user_text"]
+
+    obs = load(run_dir, "observation.json")
+    assert [(b["start"], b["end"], b["initiator"], b["tags"]) for b in obs["beats"]] == [
+        (0.0, 2.0, "A", ["gaze"]), (3.0, 5.0, "A", ["gaze"])]
+    for beat in obs["beats"]:
+        png = run_dir / beat["keyframes"][0]["file"]
+        assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    assert health["complete"] and health["coverage_ok"] == pytest.approx(1.0)
+    assert health["windows_by_status"] == {"OK": 2} and health["llm_calls"] == 2
+    assert health["keyframes_written"] == 2 and health["tokens"]["prompt"] == 200
+    text = (run_dir / "report.md").read_text(encoding="utf-8")
+    assert "Beat 002" in text and "keyframes/F0005_0003.00s.png" in text
+
+
+def test_rerun_resumes_without_calling_the_model(clip, server, tmp_path):
+    first, _ = go(clip, make_cfg(server), tmp_path)
+    calls = len(server.requests)
+    second, health = go(clip, make_cfg(server), tmp_path)
+    assert second == first and len(server.requests) == calls and health["complete"]
+
+
+def test_changed_mode_or_model_starts_a_separate_run(clip, server, tmp_path):
+    a, _ = go(clip, make_cfg(server), tmp_path)
+    b, _ = go(clip, make_cfg(server, prompt_mode="MODE_LOCAL_RAW"), tmp_path)
+    c, _ = go(clip, make_cfg(server, llm={"model": "other"}), tmp_path)
+    assert len({a, b, c}) == 3
+    assert "MODE_LOCAL_RAW" in server.requests[2]["system"]
+
+
+def test_unparseable_answer_is_retried(clip, server, tmp_path):
+    server.script = [lambda req: reply("sorry, here is prose instead")]
+    run_dir, health = go(clip, make_cfg(server), tmp_path)
+    assert health["complete"] and health["answer_retries"] == 1 and health["llm_calls"] == 3
+    assert load(run_dir, "windows/w0001.json")["attempts"] == 2
+
+
+def test_answer_that_never_parses_is_invalid_and_keeps_raw_text(clip, server, tmp_path):
+    server.script = [lambda req: reply("no json")] * 3
+    run_dir, health = go(clip, make_cfg(server), tmp_path)
+    record = load(run_dir, "windows/w0001.json")
+    assert record["status"] == "INVALID" and record["raw"] == "no json"
+    assert not health["complete"] and health["coverage_ok"] == pytest.approx(0.5)
+
+
+def test_refusal_is_blocked_not_retried_and_rerun_retries_only_that_window(clip, server, tmp_path):
+    server.script = [lambda req: reply("", finish="content_filter")]
+    run_dir, health = go(clip, make_cfg(server), tmp_path)
+    assert health["windows_by_status"] == {"BLOCKED": 1, "OK": 1} and len(server.requests) == 2
+    assert "BLOCKED" in (run_dir / "report.md").read_text(encoding="utf-8")
+    _, health = go(clip, make_cfg(server), tmp_path)
+    assert health["complete"] and len(server.requests) == 3
+    assert server.requests[2]["frame_ids"][0] == "F0001"
+
+
+def test_refusal_field_and_truncation_statuses(clip, server, tmp_path):
+    server.script = [lambda req: reply(None, refusal="cannot comply"), lambda req: reply('{"beats": [', finish="length")]
+    _, health = go(clip, make_cfg(server), tmp_path)
+    assert health["windows_by_status"] == {"BLOCKED": 1, "TRUNCATED": 1} and health["beats"] == 0
+
+
+def test_server_errors_are_retried_then_reported(clip, server, tmp_path):
+    boom = lambda req: (500, {"error": "boom"})  # noqa: E731
+    server.script = [boom, boom]
+    _, health = go(clip, make_cfg(server), tmp_path)
+    assert health["complete"] and len(server.requests) == 4
+    server.requests.clear()
+    server.behaviour = lambda req: (400, {"error": "response_format not supported"})
+    run_dir, health = go(clip, make_cfg(server, llm={"model": "m2"}), tmp_path)
+    assert len(server.requests) == 2  # 4xx is not retried
+    assert "response_format not supported" in load(run_dir, "windows/w0001.json")["detail"]
+    assert health["windows_by_status"] == {"FAILED": 2}
+
+
+def test_frames_the_model_was_not_shown_are_rejected(clip, server, tmp_path):
+    def hallucinate(req):
+        ids = req["frame_ids"]
+        return reply(json.dumps({
+            "shot_cuts": ["F9999", ids[2]],
+            "beats": [
+                {"start_frame": "F9999", "desc": "invented"},
+                {"start_frame": ids[1], "end_frame": "F9998", "desc": "real",
+                 "keyframes": [{"frame": "F7777"}, {"time": 1.0}]},
+            ],
+        }))
+    server.script = [hallucinate]
+    run_dir, health = go(clip, make_cfg(server), tmp_path)
+    obs = load(run_dir, "observation.json")
+    first = obs["beats"][0]
+    assert (first["start"], first["end"], first["desc"]) == (1.0, 2.0, "real")
+    assert first["keyframes"][0]["frame"] == "F0002" and first["keyframes"][0]["file"]  # fallback evidence
+    assert obs["shots"] == [2.0]
+    assert health["rejected_references"] == 4
+
+
+def test_two_pass_reads_marked_ranges_closely_and_the_rest_coarsely(clip, server, tmp_path):
+    cfg = make_cfg(server, sampling={"strategy": "two_pass", "fine_fps": 2.0, "chunk_seconds": 4})
+    run_dir, health = go(clip, cfg, tmp_path)
+    assert server.requests[0]["kind"] == "pass1" and server.requests[0]["frame_ids"] == ["F0001", "F0002", "F0003"]
+    plan = load(run_dir, "plan.json")
+    # Pass 1 marked the frame at 2s; it covers 2-4s at 0.5 FPS.
+    assert [(p["start"], p["end"], p["tier"]) for p in plan] == [
+        (0.0, 2.0, "coarse"), (2.0, 4.0, "fine"), (4.0, 6.0, "coarse")]
+    assert health["coverage_ok"] == pytest.approx(1.0)
+    assert health["fine_seconds"] == 2.0 and health["coarse_seconds"] == 4.0
+    fine = [r for r in server.requests if r["kind"] == "observe" and len(r["frame_ids"]) == 4]
+    assert len(fine) == 1  # 2 seconds at 2 FPS
+
+
+def test_failed_pass1_falls_back_to_reading_everything_closely(clip, server, tmp_path):
+    server.script = [lambda req: reply("", finish="content_filter")]
+    cfg = make_cfg(server, sampling={"strategy": "two_pass", "chunk_seconds": 6})
+    run_dir, _ = go(clip, cfg, tmp_path)
+    assert [(p["start"], p["end"], p["tier"]) for p in load(run_dir, "plan.json")] == [(0.0, 6.0, "fine")]
+
+
+def test_audio_timeline_reaches_the_model_and_is_cached(clip, server, tmp_path):
+    calls = []
+
+    def transcriber(wav, cfg):
+        calls.append(wav)
+        assert wav.stat().st_size > 1000
+        return [(1.0, 2.0, "こんにちは")]
+
+    cfg = make_cfg(server, audio={"enabled": True, "min_pause_seconds": 1.0})
+    run_dir, _ = go(clip, cfg, tmp_path, transcriber=transcriber)
+    first = server.requests[0]["user_text"]
+    assert "こんにちは" in first and "停頓 1.00s" in first
+    assert "停頓 4.00s" in server.requests[1]["user_text"]
+    assert "已讀取" in (run_dir / "report.md").read_text(encoding="utf-8")
+    go(clip, cfg, tmp_path, transcriber=transcriber)
+    assert len(calls) == 1
+
+
+def test_cli_run_and_score_end_to_end(clip, server, tmp_path, capsys):
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(json.dumps(make_cfg(server).model_dump()), encoding="utf-8")  # JSON is valid YAML
+    assert main(["run", str(clip), "--config", str(cfg_path), "--out", str(tmp_path / "o")]) == 0
+    run_dir = next((tmp_path / "o").iterdir())
+    gold = tmp_path / "gold.yaml"
+    gold.write_text("video: x\nbeats:\n  - {start: 0.3, end: 2, initiator: A}\n  - {start: 3.5, end: 5, initiator: A}\n", encoding="utf-8")
+    assert main(["eval", "score", "--golden", str(gold), "--pred", str(run_dir / "observation.json"), "--out", str(tmp_path / "e")]) == 0
+    metrics = load(tmp_path / "e", "metrics.json")
+    assert metrics["beat_recall"] == 1.0 and metrics["initiator_accuracy"] == 1.0
+
+    server.behaviour = lambda req: reply("", finish="content_filter")
+    cfg_path.write_text(json.dumps(make_cfg(server, llm={"model": "strict"}).model_dump()), encoding="utf-8")
+    assert main(["run", str(clip), "--config", str(cfg_path), "--out", str(tmp_path / "o")]) == 2
+    server.behaviour = default_behaviour

@@ -1,0 +1,275 @@
+"""Observation pipeline: plan -> sample frames -> ask the VLM -> assemble evidence-backed output."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import audio, llm, media, report, store
+from .assemble import merge_beats, merge_cuts, resolve_observation
+from .config import PipelineConfig, fingerprint
+from .keyframes import index_frames
+from .parsing import ParseError, extract_json
+from .planning import (
+    Interval,
+    coverage_gaps,
+    fixed_chunks,
+    frame_timestamps,
+    normalize_intervals,
+    plan_two_tier,
+    split_by_frame_budget,
+)
+from .schema import CoarseScan, Observation
+from .timeline import build_timeline, slice_timeline
+
+PROMPT_DIR = Path(__file__).parent / "prompts"
+Transcriber = Callable[[Path, object], list]
+
+
+@dataclass
+class Window:
+    n: int
+    interval: Interval
+    fps: float
+    frames: dict[str, float]
+
+
+def load_prompts(mode: str) -> dict[str, str]:
+    read = lambda rel: (PROMPT_DIR / rel).read_text(encoding="utf-8").strip()  # noqa: E731
+    mode_text = read(f"modes/{mode}.md")
+    prompts = {"observe": mode_text + "\n\n" + read("observe.md"), "pass1": read("pass1.md")}
+    blob = json.dumps(prompts, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    prompts["sha"] = hashlib.sha256(blob).hexdigest()
+    return prompts
+
+
+def build_windows(plan: list[Interval], cfg: PipelineConfig) -> list[Window]:
+    """Split the plan into requests that fit the frame budget. Frame IDs are global and stable."""
+    budget = cfg.llm.max_frames_per_call
+    windows: list[Window] = []
+    counter = 1
+    for iv in plan:
+        fps = cfg.sampling.fine_fps if iv.tier == "fine" else cfg.sampling.coarse_fps
+        overlap = min(round(cfg.sampling.overlap_seconds * fps), budget - 1)
+        for part in split_by_frame_budget(iv, fps, budget, overlap):
+            stamps = frame_timestamps(part.start, part.end, fps)
+            windows.append(Window(len(windows) + 1, part, fps, index_frames(stamps, counter)))
+            counter += len(stamps)
+    return windows
+
+
+def ask_json(cfg, system: str, user_text: str, images, model_cls, backoff: float) -> dict:
+    """Ask until the answer parses and validates, up to max_retries extra attempts."""
+    messages = llm.build_messages(system, user_text, images)
+    usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    detail, raw, attempts = "", "", 0
+    for _ in range(cfg.max_retries + 1):
+        attempts += 1
+        result = llm.chat(cfg, messages, model_cls.__name__.lower(), model_cls.model_json_schema(), backoff)
+        for key in usage:
+            usage[key] += int(result.usage.get(key) or 0)
+        raw = result.text
+        if result.status != llm.OK:
+            # Refusals and truncation are outcomes, not glitches: record them, do not rephrase and retry.
+            return {"status": result.status, "detail": result.detail, "raw": raw, "attempts": attempts, "usage": usage}
+        try:
+            value = model_cls.model_validate(extract_json(raw))
+        except (ParseError, ValueError) as exc:
+            detail = f"{type(exc).__name__}: {exc}"[:500]
+            continue
+        return {"status": llm.OK, "detail": "", "raw": raw, "attempts": attempts, "usage": usage, "value": value}
+    return {"status": llm.INVALID, "detail": detail, "raw": raw, "attempts": attempts, "usage": usage}
+
+
+def _read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def _labels(frames: dict[str, float], paths: dict[str, Path]) -> list[tuple[str, Path]]:
+    return [(f"[{fid} | {frames[fid]:.2f}s]", paths[fid]) for fid in paths]
+
+
+def _audio_timeline(video, info, cfg, run_dir: Path, transcriber: Optional[Transcriber]):
+    if not cfg.audio.enabled:
+        return [], "未讀取"
+    if not info.has_audio:
+        return [], "原片無音軌"
+    cache = run_dir / "audio_timeline.json"
+    timeline = _read_json(cache)
+    if timeline is None:
+        wav = media.extract_wav(video, run_dir / "audio.wav")
+        segments = (transcriber or audio.transcribe)(wav, cfg.audio)
+        timeline = build_timeline(segments, cfg.audio.min_pause_seconds, info.duration)
+        store.write_json(cache, timeline)
+    return timeline, "已讀取（語音辨識逐字稿與停頓；非語音聲音未分析）"
+
+
+def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff) -> list[Interval]:
+    cache = run_dir / "plan.json"
+    cached = _read_json(cache)
+    if cached is not None:
+        return [Interval(**item) for item in cached]
+    samp = cfg.sampling
+    if samp.strategy == "fixed":
+        plan = fixed_chunks(info.duration, samp.chunk_seconds, samp.overlap_seconds)
+    else:
+        whole = Interval(0.0, round(info.duration, 3), "", "coarse")
+        raw: list[dict] = []
+        parts = split_by_frame_budget(whole, samp.coarse_fps, cfg.llm.max_frames_per_call, 0)
+        for n, part in enumerate(parts, 1):
+            frames = index_frames(frame_timestamps(part.start, part.end, samp.coarse_fps), 1)
+            paths = media.extract_frames(video, run_dir / "frames" / "pass1", frames, samp.vlm_image_max_width)
+            log(f"[pass 1] {n}/{len(parts)} {part.start:.1f}s-{part.end:.1f}s")
+            text = f"全片粗掃區段：{part.start:.2f}s 至 {part.end:.2f}s"
+            answer = ask_json(cfg.llm, prompts["pass1"], text, _labels(frames, paths), CoarseScan, backoff)
+            stats["llm_calls"] += answer["attempts"]
+            if answer["status"] != llm.OK:
+                # Unknown territory is read closely rather than skipped.
+                raw.append({"start": part.start, "end": part.end, "reason": f"pass 1 {answer['status']}"})
+                continue
+            for item in answer["value"].intervals:
+                start = frames.get(item.start_frame.strip().upper())
+                end = frames.get(item.end_frame.strip().upper())
+                if start is not None and end is not None:
+                    raw.append({"start": start, "end": end + 1.0 / samp.coarse_fps, "reason": item.reason})
+        fine, _ = normalize_intervals(raw, info.duration, samp.chunk_seconds)
+        plan = plan_two_tier(fine, info.duration, samp.chunk_seconds)
+    store.write_json(cache, [asdict(iv) for iv in plan])
+    return plan
+
+
+def _user_text(window: Window, characters: list[dict], previous: str, timeline: list, audio_status: str) -> str:
+    iv = window.interval
+    lines = [f"## 分析區間：{iv.start:.2f}s 至 {iv.end:.2f}s"]
+    if iv.reason:
+        lines.append(f"定位原因：{iv.reason}")
+    if characters:
+        lines += ["", "### 已知角色（沿用代號）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
+    if previous:
+        lines += ["", "### 前一區間結束時的狀態", previous]
+    lines += ["", "### 音訊時間軸"]
+    if not timeline:
+        lines.append(f"（{audio_status}）")
+    else:
+        hits = slice_timeline(timeline, iv.start, iv.end)
+        lines += [f"[{e['start']:.2f}s - {e['end']:.2f}s] {e['text']}" for e in hits] or ["（此區間無語音）"]
+    return "\n".join(lines)
+
+
+def run(
+    video: Path,
+    cfg: PipelineConfig,
+    out_root: Optional[Path] = None,
+    transcriber: Optional[Transcriber] = None,
+    log: Callable[[str], None] = print,
+    backoff: float = 2.0,
+) -> tuple[Path, dict]:
+    """Run (or resume) the observation pipeline. Returns the run directory and health metrics."""
+    started = time.monotonic()
+    video = Path(video).resolve()
+    info = media.probe(video)
+    prompts = load_prompts(cfg.prompt_mode)
+    video_sha = store.sha256_file(video)
+    fp = fingerprint(cfg, video_sha=video_sha, prompt_sha=prompts["sha"])
+    out_root = Path(out_root) if out_root else video.parent / f"{video.stem}_output"
+    run_dir = store.open_run(out_root, fp, {"video": video.name, "video_sha256": video_sha})
+    log(f"[init] {video.name} {info.duration:.2f}s -> {run_dir}")
+
+    stats = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
+    timeline, audio_status = _audio_timeline(video, info, cfg, run_dir, transcriber)
+    plan = _plan(video, info, cfg, prompts, run_dir, stats, log, backoff)
+    windows = build_windows(plan, cfg)
+
+    records: list[dict] = []
+    characters: list[dict] = []
+    previous = ""
+    for window in windows:
+        iv = window.interval
+        cache = run_dir / "windows" / f"w{window.n:04d}.json"
+        record = _read_json(cache)
+        if record is None or record["status"] != llm.OK:
+            log(f"[observe] {window.n}/{len(windows)} {iv.start:.1f}s-{iv.end:.1f}s ({iv.tier})")
+            paths = media.extract_frames(
+                video, run_dir / "frames" / f"w{window.n:04d}", window.frames, cfg.sampling.vlm_image_max_width
+            )
+            frames = {fid: window.frames[fid] for fid in paths}
+            text = _user_text(window, characters, previous, timeline, audio_status)
+            answer = ask_json(cfg.llm, prompts["observe"], text, _labels(frames, paths), Observation, backoff)
+            stats["llm_calls"] += answer["attempts"]
+            for key in ("prompt_tokens", "completion_tokens"):
+                stats[key] += answer["usage"][key]
+            record = {
+                "n": window.n, "start": iv.start, "end": iv.end, "tier": iv.tier, "fps": window.fps,
+                "status": answer["status"], "detail": answer["detail"], "attempts": answer["attempts"],
+                "frames": frames, "raw": answer["raw"],
+                "observation": answer["value"].model_dump() if answer["status"] == llm.OK else None,
+            }
+            store.write_json(cache, record)
+        records.append(record)
+        if record["status"] == llm.OK:
+            characters = characters or record["observation"]["characters"]
+            previous = record["observation"]["summary"] or previous
+
+    beats, cuts, rejected = [], [], 0
+    for record in records:
+        if record["status"] != llm.OK:
+            continue
+        resolved = resolve_observation(
+            Observation.model_validate(record["observation"]), record["frames"], record["fps"], record["n"]
+        )
+        beats += resolved["beats"]
+        cuts += resolved["shots"]
+        rejected += len(resolved["rejected"])
+    beats = merge_beats(beats)
+
+    written = failed = 0
+    for beat in beats:
+        for kf in beat["keyframes"]:
+            name = f"{kf['frame']}_{kf['time']:07.2f}s.png"
+            try:
+                media.extract_png(video, kf["time"], run_dir / "keyframes" / name)
+                kf["file"] = f"keyframes/{name}"
+                written += 1
+            except media.MediaError:
+                kf["file"] = None
+                failed += 1
+
+    observation = {"video": video.stem, "characters": characters, "shots": merge_cuts(cuts), "beats": beats}
+    by_status: dict[str, int] = {}
+    for record in records:
+        by_status[record["status"]] = by_status.get(record["status"], 0) + 1
+    ok = [Interval(r["start"], r["end"]) for r in records if r["status"] == llm.OK]
+    uncovered = sum(e - s for s, e in coverage_gaps(ok, info.duration))
+    elapsed = time.monotonic() - started
+    health = {
+        "windows_total": len(records),
+        "windows_by_status": by_status,
+        "complete": by_status.get(llm.OK, 0) == len(records),
+        "coverage_ok": max(0.0, 1.0 - uncovered / info.duration),
+        "fine_seconds": sum(iv.end - iv.start for iv in plan if iv.tier == "fine"),
+        "coarse_seconds": sum(iv.end - iv.start for iv in plan if iv.tier == "coarse"),
+        "answer_retries": sum(r["attempts"] - 1 for r in records),
+        "rejected_references": rejected,
+        "beats": len(beats),
+        "keyframes_written": written,
+        "keyframes_failed": failed,
+        # The three below describe this invocation only; a resumed run reports less work.
+        "llm_calls": stats["llm_calls"],
+        "tokens": {"prompt": stats["prompt_tokens"], "completion": stats["completion_tokens"]},
+        "elapsed_seconds": round(elapsed, 2),
+    }
+    source = {
+        "file": video.name, "sha256": video_sha, "duration": info.duration, "width": info.width,
+        "height": info.height, "fps": info.fps, "audio_status": audio_status,
+        "fine_fps": cfg.sampling.fine_fps, "coarse_fps": cfg.sampling.coarse_fps,
+        "prompt_mode": cfg.prompt_mode, "model": cfg.llm.model, "fingerprint": fp,
+    }
+    store.write_json(run_dir / "source.json", source)
+    store.write_json(run_dir / "observation.json", observation)
+    store.write_json(run_dir / "health.json", health)
+    store.write_text(run_dir / "report.md", report.render(source, health, observation, records))
+    log(f"[done] {health['beats']} beats, windows {by_status}, report: {run_dir / 'report.md'}")
+    return run_dir, health

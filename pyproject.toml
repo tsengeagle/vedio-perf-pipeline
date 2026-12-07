@@ -15,5 +15,8 @@ vpp = "vpp.cli:main"
 [tool.setuptools]
 packages = ["vpp"]
 
+[tool.setuptools.package-data]
+vpp = ["prompts/*.md", "prompts/modes/*.md"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

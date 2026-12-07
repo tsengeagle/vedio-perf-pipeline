@@ -16,7 +16,44 @@
 
 ## 現況
 
-純函式核心、ffmpeg 媒體層、環境檢查、golden set 校驗與評分已完成並有測試。尚未串接 Whisper 與 VLM，因此還沒有能產出觀察結果的主流程。
+觀察階段的主流程已可執行：取樣、呼叫 VLM、依影格 ID 擷取原片關鍵幀、輸出報告與可評分的 JSON。
+
+| 狀態 | 項目 |
+|---|---|
+| 已用假的 OpenAI 相容伺服器做整合測試 | 切分、續跑、重試、BLOCKED / TRUNCATED / INVALID / FAILED 標記、兩階段取樣、評分 |
+| 尚未用真實模型驗證 | 任何 VLM 的實際輸出品質、`response_format` 在 Ollama / LM Studio 上的相容性 |
+| 尚未執行過 | `vpp/audio.py`（faster-whisper）；測試以注入的假轉錄器代替 |
+| 尚未實作 | AI 影片生成卡、完整表演短文、G1–G7 Gate、確定性場景偵測、人工覆核檔 |
+
+## 使用
+
+```bash
+vpp run /path/to/clip.mp4 --config config.yaml
+```
+
+結束碼 0 表示所有區間都分析成功；2 表示有區間未完成（見報告），再執行一次只會重試未完成的區間。
+
+輸出在 `<影片名>_output/run-<指紋>/`：
+
+| 檔案 | 內容 |
+|---|---|
+| `report.md` | 來源資訊、執行狀態、未完成區間、每個 beat 的描述與原片關鍵幀 |
+| `observation.json` | 剪接點與 beat（秒），可直接交給 `vpp eval score --pred` |
+| `health.json` | 區間狀態統計、成功覆蓋率、重試次數、被拒絕的引用數、耗時與 token |
+| `keyframes/*.png` | 原解析度證據幀，檔名含影格 ID 與時間碼 |
+| `windows/w0001.json` | 每次呼叫的檢查點，含模型原始回覆 |
+
+區間狀態：
+
+| 狀態 | 意義 | 處理 |
+|---|---|---|
+| OK | 回覆通過解析與校驗 | |
+| BLOCKED | 後端拒答或內容過濾 | 不改寫重送，僅記錄 |
+| TRUNCATED | 輸出達到 `max_tokens` | 調高 `max_tokens` 或調低 `max_frames_per_call` |
+| INVALID | 重試後仍無法解析成約定的 JSON | 檢查點內保留原始回覆 |
+| FAILED | 連線或 HTTP 錯誤 | 訊息含後端回傳內容 |
+
+後端若回 HTTP 400 表示不支援結構化輸出，請在設定加上 `llm.response_format: "none"`。
 
 | 模組 | 職責 |
 |---|---|
@@ -30,7 +67,14 @@
 | `vpp/golden.py` | golden set 清單與標註的格式校驗 |
 | `vpp/scoring.py` | 剪接點與 beat 的配對評分、兩次執行比較 |
 | `vpp/sheet.py` | 帶影格 ID 與時間碼的 HTML 縮圖總表 |
-| `vpp/cli.py` | `vpp doctor`、`probe`、`sheet`、`golden check`、`eval score`、`eval compare` |
+| `vpp/llm.py` | OpenAI 相容呼叫、傳輸層重試、結果狀態判定 |
+| `vpp/schema.py` | 模型回覆的格式 |
+| `vpp/assemble.py` | 影格 ID 轉時間、跨區間去重 |
+| `vpp/pipeline.py` | 主流程與檢查點 |
+| `vpp/report.py` | 報告輸出 |
+| `vpp/audio.py` | faster-whisper 轉錄 |
+| `vpp/prompts/` | 觀察與粗掃提示詞、兩種模式的差異段落 |
+| `vpp/cli.py` | `vpp run`、`doctor`、`probe`、`sheet`、`golden check`、`eval score`、`eval compare` |
 
 Golden set 的提供方式與指標定義見 `golden/README.md`。
 

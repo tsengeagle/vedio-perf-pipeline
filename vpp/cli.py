@@ -11,7 +11,7 @@ import urllib.request
 
 from pathlib import Path
 
-from . import golden, media, scoring, store
+from . import audio, golden, media, pipeline, scoring, store
 from .config import load_config
 from .sheet import build_sheet
 
@@ -140,6 +140,10 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("doctor", help="check tools, config and backend")
     d.add_argument("--config", default="config.yaml")
+    r = sub.add_parser("run", help="analyse a video (resumes an unfinished run)")
+    r.add_argument("video")
+    r.add_argument("--config", default="config.yaml")
+    r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
     p = sub.add_parser("probe", help="print source video metadata")
     p.add_argument("video")
     s = sub.add_parser("sheet", help="HTML contact sheet with frame IDs and timestamps")
@@ -165,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "doctor":
             return doctor(args.config)
+        if args.cmd == "run":
+            _, health = pipeline.run(Path(args.video), load_config(args.config), args.out)
+            # 0: every window analysed; 2: finished with gaps (see report), rerun to retry them.
+            return 0 if health["complete"] else 2
         if args.cmd == "probe":
             print(json.dumps(dataclasses.asdict(media.probe(args.video)), indent=2))
             return 0
@@ -180,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "score":
             return eval_score(args.golden, args.pred, args.out)
         return eval_compare(args.before, args.after)
-    except (media.MediaError, golden.GoldenError, OSError, ValueError) as exc:
+    except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

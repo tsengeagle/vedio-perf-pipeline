@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 
 # Fields that do not change what the model is asked or what it sees.
-_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout"}}
+_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}}
 
 
 class _Strict(BaseModel):
@@ -28,6 +28,10 @@ class LLMConfig(_Strict):
     timeout: float = Field(300, gt=0)
     # Hard cap on images per request; the only backend-specific sizing knob.
     max_frames_per_call: int = Field(16, gt=0)
+    # Retries for transport errors, and separately for unparseable answers.
+    max_retries: int = Field(2, ge=0)
+    # Set to "none" if the backend rejects structured output requests.
+    response_format: Literal["json_schema", "json_object", "none"] = "json_schema"
 
 
 class SamplingConfig(_Strict):
