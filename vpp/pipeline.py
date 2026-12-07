@@ -292,7 +292,7 @@ def run(
             frames = {fid: window.frames[fid] for fid in paths}
             make_text = lambda part, prev: _user_text(  # noqa: E731
                 window, part, detected, characters, prev, timeline, sounds, audio_status)
-            call_started = time.monotonic()
+            call_started = time.perf_counter()  # monotonic() ticks every ~16 ms on Windows
             answer = _observe(cfg.llm, prompts["observe"], make_text, frames, paths, previous, backoff)
             stats["llm_calls"] += answer["attempts"]
             for key in ("prompt_tokens", "completion_tokens"):
@@ -300,7 +300,7 @@ def run(
             record = {
                 "n": window.n, "start": iv.start, "end": iv.end, "tier": iv.tier, "fps": window.fps,
                 "status": answer["status"], "detail": answer["detail"], "attempts": answer["attempts"],
-                "splits": answer["splits"], "elapsed": round(time.monotonic() - call_started, 3),
+                "splits": answer["splits"], "elapsed": round(time.perf_counter() - call_started, 4),
                 "frames": frames, "raw": answer["raw"],
                 "observation": answer["value"].model_dump() if answer["status"] == llm.OK else None,
             }
@@ -360,7 +360,7 @@ def run(
         "answer_retries": sum(r["attempts"] - r.get("splits", 1) - (r.get("splits", 1) > 1) for r in records),
         "windows_split": sum(r.get("splits", 1) > 1 for r in records),
         # Model time summed over all windows, including ones finished in earlier invocations.
-        "model_seconds": round(sum(r.get("elapsed", 0.0) for r in records), 3),
+        "model_seconds": round(sum(r.get("elapsed", 0.0) for r in records), 4),
         "rejected_references": rejected,
         "beats": len(beats),
         "keyframes_written": written,
