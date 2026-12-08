@@ -82,3 +82,76 @@ entries:
   - gaze
   - invented
   comment: 畫面只有一個角色
+- key: d0639762f75b
+  gold_start: 0.0
+  gold_note: B持槍瞄準遠方
+  pred_start: 0.0
+  pred_desc: B 維持趴伏姿勢，頭部朝向畫面左方，雙手緊握槍械，持續瞄準。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0001_0000.00s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0003_0001.00s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0005_0002.00s.png
+  verdict: correct
+  errors: []
+  comment: ''
+- key: 3dd14faba483
+  gold_start: 2.875
+  gold_note: 近景躺臥A起身，轉頭看向遠景持槍B
+  pred_start: 2.875
+  pred_desc: B始終趴伏在地面，身體貼近地面，雙手穩固持槍並保持瞄準；A從趴伏姿勢逐漸坐起、前傾並最終站起，過程中頭部轉向畫面右側望向B，左手撫摸頸部後移至胸前再放下，最後右手握拳並微轉身望右，最終蹲伏下來，雙手放於身側，頭部仍望向右方。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0006_0002.88s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0029_0010.38s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0059_0017.38s.png
+  verdict: correct
+  errors: []
+  comment: ''
+- key: 1307f75d5f98
+  gold_start: 17.917
+  gold_note: A緩緩搖頭
+  pred_start: 17.917
+  pred_desc: A 維持蹲伏姿勢，身體前傾，頭部朝向右方，雙手放在身側。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0060_0017.92s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0068_0019.92s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0073_0022.42s.png
+  verdict: partial
+  errors:
+  - missing
+  comment: 沒辨識到年輕人B
+- key: aa1ce9a76ca0
+  gold_start: 22.917
+  gold_note: B轉頭看向後方
+  pred_start: 22.917
+  pred_desc: B 從蹲伏持槍瞄準的姿勢開始，頭部轉向右方，軀幹前傾，雙手持續緊握槍械，並在後續時間內微調視線；在場的人皆維持原狀未動。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0074_0022.92s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0076_0023.92s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0079_0025.42s.png
+  verdict: correct
+  errors: []
+  comment: ''
+- key: 1930fea8132b
+  gold_start: 26.292
+  gold_note: A抓繩子跳出鏡頭
+  pred_start: 26.292
+  pred_desc: A 從蹲伏姿勢開始，身體前壓使頭部更靠近地面，左手仍抓著繩子，右手移動至腰際附近；B 維持蹲伏姿勢，軀幹前傾，頭部朝右方，雙手緊握裝有瞄準鏡的步槍。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0080_0026.29s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0082_0027.29s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0084_0028.29s.png
+  verdict: correct
+  errors: []
+  comment: ''
+- key: 7c10852835da
+  gold_start: 28.792
+  gold_note: B抓起飲料喝一口
+  pred_start: 28.792
+  pred_desc: B 從蹲伏持槍姿勢開始，先用左手拿飲料盒喝東西且頭部微抬，軀幹前傾維持不變；隨後轉為握槍瞄準，臉部表情由無動於衷變為緊張咬牙；最後將飲料盒放低、雙手緊握步槍並向前傾身，臉部因用力而扭曲。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0085_0028.79s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0092_0032.29s.png
+  - ../../../../Videos/tears-of-steel/clip02_people/run-e0e3f01bfb90/keyframes/F0105_0034.79s.png
+  verdict: correct
+  errors: []
+  comment: ''
