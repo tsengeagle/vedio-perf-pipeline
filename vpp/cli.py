@@ -17,6 +17,7 @@ from . import audio, cards, gates, golden, humanreview, llm, media, pipeline, sc
 from .config import load_config
 from .parsing import ParseError, extract_json
 from .annotate import build_page
+from . import reviewpage
 from .sheet import build_sheet
 
 
@@ -188,7 +189,7 @@ def _relative(target: Path, start: Path) -> str:
         return target.resolve().as_posix()
 
 
-def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None) -> dict:
+def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None, video: Path | None = None) -> dict:
     pred = json.loads(pred_path.read_text(encoding="utf-8"))
     metrics = scoring.score(pred, ann.model_dump())
     run_dir = pred_path.parent
@@ -202,21 +203,25 @@ def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None) -> di
         reviews = humanreview.load(reviews_path, ann.video)
         metrics.update(humanreview.sync(reviews, metrics["pairs"], _relative(run_dir, reviews_path.parent)))
         humanreview.save(reviews_path, reviews)
+        beats = [b.model_dump() for b in ann.beats]
+        reviewpage.build_page(reviews, reviews_path, metrics["pairs"], out, beats, video)
     store.write_json(out / "metrics.json", metrics)
     store.write_text(out / "eval_report.md", scoring.render_report(ann.video, metrics, _relative(run_dir, out)))
     return metrics
 
 
-def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str | None) -> int:
+def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str | None, video: str | None = None) -> int:
     ann = golden.load_annotation(Path(golden_path))
     out = Path(out_dir)
-    metrics = _score_one(ann, Path(pred_path), out, Path(reviews_path) if reviews_path else None)
+    metrics = _score_one(ann, Path(pred_path), out, Path(reviews_path) if reviews_path else None,
+                         Path(video) if video else None)
     for metric in scoring.DIRECTION:
         value = metrics.get(metric)
         print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
     if reviews_path:
         print(f"descriptions: {metrics['description_reviewed']} reviewed, "
               f"{metrics['description_pending']} pending in {reviews_path}")
+        print(f"review page: {out / 'review.html'} (open it in a browser to judge the descriptions)")
     print(f"written: {out / 'eval_report.md'}")
     return 0
 
@@ -244,7 +249,7 @@ def eval_batch(golden_dir: str, config_path: str, out_dir: str) -> int:
                 raise ValueError("sha256 does not match manifest")
             run_dir, health = pipeline.run(video, cfg, out / "runs" / entry.id)
             metrics = _score_one(ann, run_dir / "observation.json", out / entry.id,
-                                 root / "reviews" / f"{entry.id}.yaml")
+                                 root / "reviews" / f"{entry.id}.yaml", video)
         except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
             row.update(status="error", detail=str(exc))
             continue
@@ -339,6 +344,7 @@ def _parser() -> argparse.ArgumentParser:
     es.add_argument("--golden", required=True)
     es.add_argument("--pred", required=True)
     es.add_argument("--out", required=True)
+    es.add_argument("--video", help="the video file; lets the review page play each annotated beat")
     es.add_argument("--reviews", default=None, help="human review file to read verdicts from and queue new items in")
     eb = e.add_parser("batch", help="run and score every golden video available on this machine")
     eb.add_argument("dir", nargs="?", default="golden")
@@ -417,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "batch":
             return eval_batch(args.dir, args.config, args.out)
         if args.sub == "score":
-            return eval_score(args.golden, args.pred, args.out, args.reviews)
+            return eval_score(args.golden, args.pred, args.out, args.reviews, args.video)
         return eval_compare(args.before, args.after)
     except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

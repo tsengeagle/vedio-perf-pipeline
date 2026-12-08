@@ -1,0 +1,51 @@
+"""Review page: a local HTML page for judging model descriptions against the golden notes."""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+from pathlib import Path
+from typing import Optional, get_args
+
+from . import store
+from .humanreview import _HEADER, ErrorType, ReviewFile
+
+_TEMPLATE = Path(__file__).with_name("review.html")
+
+
+def _uri(base: Path, relative: str) -> Optional[str]:
+    path = (base / relative).resolve()
+    return path.as_uri() if path.is_file() else None
+
+
+def build_page(
+    reviews: ReviewFile, reviews_path: Path, pairs: list[dict], out_dir: Path,
+    gold_beats: Optional[list[dict]] = None, video: Optional[Path] = None,
+) -> Path:
+    """Write the page for the review file as it is now; `pairs` says which entries are current."""
+    reviews_path = Path(reviews_path).resolve()
+    current = {pair["key"] for pair in pairs}
+    ends = {round(b["start"], 3): b.get("end") for b in gold_beats or []}
+    entries = []
+    for entry in reviews.entries:
+        item = entry.model_dump()
+        item["current"] = entry.key in current
+        item["gold_end"] = ends.get(round(entry.gold_start, 3))
+        item["images"] = [u for u in (_uri(reviews_path.parent, k) for k in entry.keyframes) if u]
+        entries.append(item)
+    data = {
+        "video": reviews.video,
+        "target": str(reviews_path),
+        "file_name": reviews_path.name,
+        "header": _HEADER,
+        "error_types": list(get_args(ErrorType)),
+        "source": Path(video).resolve().as_uri() if video is not None and Path(video).is_file() else None,
+        "entries": entries,
+    }
+    # A changed review file gets a fresh browser-side draft instead of a stale one.
+    data["stamp"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    page = _TEMPLATE.read_text(encoding="utf-8").replace("__TITLE__", html.escape(reviews.video))
+    target = Path(out_dir) / "review.html"
+    store.write_text(target, page.replace("__DATA__", blob))
+    return target

@@ -100,9 +100,9 @@ vpp eval score --golden golden/clip01.yaml --pred <執行目錄>/observation.jso
     --out <輸出目錄> --reviews golden/reviews/clip01.yaml
 ```
 
-1. 第一次執行會把每一筆命中的 beat 加進覆核檔，`verdict` 為空。
-2. 開啟 `<輸出目錄>/eval_report.md`，每筆有標註、模型描述與關鍵幀並排。
-3. 在覆核檔填寫每筆的判定：
+1. 第一次執行會把每一筆命中的 beat 加進覆核檔，`verdict` 為空，並在輸出目錄產生覆核頁 `review.html`。加上 `--video <影片路徑>` 時，覆核頁可以直接播放每一筆標註的那一段。
+2. 用 Chrome 或 Edge 開啟 `<輸出目錄>/review.html`。每筆把標註、模型描述與關鍵幀並排；按 `1`、`2`、`3` 判為正確、部分、錯誤，判為部分或錯誤時可以勾錯誤類型、寫備註。
+3. 按「儲存」（`Ctrl+S`）寫回覆核檔。和標註頁一樣，第一次要在對話框選檔案（頁面上有完整路徑可複製），之後會記住。不想用覆核頁時，也可以對照 `<輸出目錄>/eval_report.md` 直接編輯覆核檔：
 
    ```yaml
    verdict: partial        # correct | partial | wrong
