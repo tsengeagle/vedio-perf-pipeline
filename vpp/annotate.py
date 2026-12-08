@@ -72,6 +72,8 @@ def build_page(
         "duration": info.duration,
         "fps": info.fps or DEFAULT_FPS,
         "detected": media.detect_cuts(video, threshold),
+        # Shown on the page: the browser cannot write there by itself, the user picks it once.
+        "target": str(Path(golden).resolve()) if golden is not None else None,
         **draft,
     }
     # A changed annotation file or video gets a fresh browser-side draft instead of a stale one.
