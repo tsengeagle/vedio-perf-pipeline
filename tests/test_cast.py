@@ -328,7 +328,7 @@ def test_the_review_page_shows_where_the_model_placed_each_character(three_shots
                                           ("C0022", "B", False), ("C0031", "B", False), ("C0032", "B", False)]],
     })
     run_dir, _ = go(three_shots, cfg, tmp_path)
-    assert load(run_dir, "observation.json")["cast"]["box_review"] == {"total": 6, "wrong": 1, "renamed": 1}
+    assert load(run_dir, "observation.json")["cast"]["box_review"] == {"total": 6, "wrong": 1, "renamed": 1, "added": 0}
     assert page_data(run_dir)["marks"] == {"C0012#0": "A", "C0021#0": "x"}  # reopening shows the verdicts again
     assert [c["origin"] for c in page_data(run_dir)["characters"]] == [["B"], ["A"]]
     assert sum(r["kind"] == "locate" for r in server.requests) == 6
@@ -361,3 +361,24 @@ def test_the_scan_is_asked_without_the_mode_text():
     prompts = pipeline.load_prompts("MODE_LOCAL_RAW")
     assert "MODE_LOCAL_RAW" in prompts["observe"] and "MODE_LOCAL_RAW" not in prompts["cast"]
     assert "MODE_LOCAL_RAW" not in prompts["locate"][0]
+
+
+def test_boxes_drawn_by_the_reviewer_are_kept_and_say_where_each_person_is():
+    scanned = {"characters": [{"id": "A", "desc": "old"}, {"id": "B", "desc": "young"}],
+               "shots": [{"shot": 1, "start": 0, "end": 5, "frames": {"C0011": 1.0, "C0012": 3.0}, "present": []},
+                         {"shot": 2, "start": 5, "end": 9, "frames": {"C0021": 6.0}, "present": []}]}
+    review = cast._Review.model_validate({
+        "characters": [{"id": "A", "desc": "old", "origin": ["A"]}, {"id": "B", "desc": "young", "origin": []}],
+        "shots": [{"shot": 1, "present": [{"id": "A", "position": "前景"}, {"id": "B", "position": "畫面右側"}]},
+                  {"shot": 2, "present": [{"id": "A", "position": "前景"}]}],
+        "boxes": [{"frame": "C0012", "box": [0.1, 0.2, 0.5, 0.9], "model": "A", "id": "A", "wrong": False},
+                  {"frame": "C0011", "box": [0.8, 0.4, 0.86, 0.52], "model": None, "id": "B", "wrong": False, "added": True},
+                  {"frame": "C0021", "box": [0.1, 0.2, 0.5, 0.9], "model": "A", "id": None, "wrong": True},
+                  {"frame": "C0021", "box": [0.7, 0.1, 0.8, 0.3], "model": None, "id": "B", "wrong": False, "added": True}],
+    }).model_dump()
+    reviewed = cast.apply_review(scanned, review)
+    assert reviewed["box_review"] == {"total": 2, "wrong": 1, "renamed": 0, "added": 2}
+    # A crossed-out box says nothing, and neither does a box of someone who is not listed in that shot.
+    assert cast.confirmed_places(reviewed) == {1: {
+        "A": ["3.00s 畫面左側、中間高度，約佔畫面寬 40%、高 70%"],
+        "B": ["1.00s 畫面右側、中間高度，約佔畫面寬 6%、高 12%"]}}
