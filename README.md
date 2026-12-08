@@ -12,7 +12,7 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 單元與整合測試（156 個） | 三個平台的 CI 通過 |
+| 單元與整合測試（166 個） | 三個平台的 CI 通過 |
 | ffmpeg 抽幀、關鍵幀、場景偵測、靜音偵測 | 以真實 ffmpeg 對合成影片測試 |
 | 真實模型的完整流程 | 已在 Windows（RTX 4060 Ti 8 GB、LM Studio、Qwen2.5-VL 7B）跑通一支 35.5 秒短片，G1–G7 全數 PASS |
 | 輸出內容是否正確 | 未量測；已知有錯誤描述，Gate 抓不到。需要 golden set（標註中） |
@@ -171,11 +171,14 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `audio.model_size` / `device` / `compute_type` | `large-v3-turbo` / `cpu` / `int8` | faster-whisper 參數 |
 | `audio.language` | 自動偵測 | 例如 `ja`、`zh`、`en` |
 | `audio.min_pause_seconds` | 1.0 | 超過此長度的無語音標為停頓 |
+| `beats.unit` | `window` | beat 的單位。`window`：每個觀察區間一個 beat；`phase`：同一鏡頭內描述相近的相鄰區間合併成一個 beat，再由模型改寫成一段描述並加上氣氛 |
+| `beats.similarity` | 0.5 | `phase` 時，相鄰兩段描述的文字重疊比例達到這個值才算同一階段（0–1）；調高切得較細 |
+| `beats.max_seconds` | 15 | `phase` 時單一 beat 的長度上限，同一動作持續更久會被切開 |
 | `cards.llm` | 沿用 `llm` | 生成卡、短文、審查用的文字模型，欄位同 `llm` |
 | `review.llm` | 沿用 `cards.llm` | 只換一致性審查（G4、G5）的模型，欄位同 `llm` |
 | `review.frames` | `false` | 審查時另外附上每個 beat 的證據影格，檢查文字記錄與畫面是否相符；審查模型必須看得懂圖。每次最多送 `max_frames_per_call` 張，寬度同 `sampling.vlm_image_max_width` |
 
-改動模式、模型、取樣、音訊設定、提示詞或來源影片，會產生新的執行目錄。改 `cards.llm` 或 `review.llm` 不會讓觀察重跑；改 `review.llm` 只會重跑審查，生成卡與短文沿用。
+改動模式、模型、取樣、音訊設定、提示詞或來源影片，會產生新的執行目錄。改 `beats` 不會讓觀察重跑，只重新合併；合併後 beat 變了，生成卡、短文、審查要重跑。改 `cards.llm` 或 `review.llm` 不會讓觀察重跑；改 `review.llm` 只會重跑審查，生成卡與短文沿用。
 
 ## 輸出
 
@@ -183,7 +186,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 |---|---|
 | `gates.md` / `gates.json` | G1–G7 判定、交付項目、DoD |
 | `report.md` | 來源資訊、執行狀態、未完成區間、每個 beat 的描述與原片關鍵幀 |
-| `observation.json` | 角色、場景、剪接點、beat（秒）；可直接交給 `vpp eval score --pred` |
+| `observation.json` | 角色、場景、剪接點、beat（秒）；可直接交給 `vpp eval score --pred`。`beats.unit: phase` 時另含 `window_beats`（合併前的逐段記錄），每個 beat 的 `sources` 指回它們；有語音轉錄時每個 beat 有 `dialogue` |
 | `health.json` | 區間狀態統計、成功覆蓋率、重試次數、被拒絕的引用數、耗時與 token |
 | `keyframes/*.png` | 原解析度證據幀，檔名含影格 ID 與時間碼 |
 | `narrative.md` | 完整表演短文 |
@@ -191,7 +194,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `cards/card_NNN.md` | 來源、必須保留與允許變更、生成設計項目、英文 Prompt、驗收條件、證據幀 |
 | `cards/card_NNN.prompt.txt` | 只有英文 Prompt，可直接貼入影片模型或交給腳本 |
 | `source.json`、`shots.json`、`plan.json`、`audio_timeline.json`、`sound_activity.json`、`review.json` | 各階段的中間結果 |
-| `windows/wNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
+| `windows/wNNNN.json`、`phases/pNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
 
 ## 狀態
 

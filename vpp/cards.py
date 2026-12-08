@@ -155,9 +155,13 @@ def _beat_text(beat: dict, previous: dict | None, observation: dict, source: dic
         f"標籤：{', '.join(beat['tags']) or '-'}",
         f"攝影：{beat.get('camera') or 'unknown'}",
         f"描述：{beat['desc']}",
-        "",
-        "## 可引用的證據幀",
     ]
+    if beat.get("mood"):
+        lines.append(f"氣氛（模型判斷）：{beat['mood']}")
+    if beat.get("dialogue"):
+        lines += ["對話（語音轉錄，可列入 audio_post）："]
+        lines += [f"- [{d['start']:.2f}s–{d['end']:.2f}s] {d['text']}" for d in beat["dialogue"]]
+    lines += ["", "## 可引用的證據幀"]
     lines += [f"- {k['frame']}（{k['role'] or '-'}，{k['time']:.2f}s）：{k['desc']}" for k in beat["keyframes"]]
     return "\n".join(lines)
 

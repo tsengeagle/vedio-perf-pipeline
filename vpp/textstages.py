@@ -67,8 +67,11 @@ def _beat_lines(numbered: list[tuple[int, dict]]) -> list[str]:
             f"Beat {n}｜{beat['start']:.2f}s–{beat['end']:.2f}s｜主動者 {beat['initiator'] or 'unknown'}"
             f"｜攝影 {beat.get('camera') or 'unknown'}",
             beat["desc"],
-            "",
         ]
+        if beat.get("mood"):
+            lines.append(f"氣氛（模型判斷）：{beat['mood']}")
+        lines += [f"對話 [{d['start']:.2f}s–{d['end']:.2f}s] {d['text']}" for d in beat.get("dialogue", [])]
+        lines.append("")
     return lines
 
 

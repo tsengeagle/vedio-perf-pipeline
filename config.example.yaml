@@ -17,6 +17,12 @@ audio:
   language: "ja"
   sound_activity: true                    # 有聲音／靜音時間軸（只需 ffmpeg）
 
+# beat 的單位。window：每個觀察區間一個 beat（預設）；phase：同一鏡頭內描述相近的相鄰區間合併
+# beats:
+#   unit: "phase"
+#   similarity: 0.5       # 相鄰描述的文字重疊比例達到這個值才合併；調高切得較細
+#   max_seconds: 15       # 單一 beat 的長度上限
+
 # 生成卡是純文字階段；想用不同的（例如較強的文字）模型時再啟用
 # cards:
 #   llm:

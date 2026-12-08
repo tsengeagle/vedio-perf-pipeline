@@ -45,6 +45,8 @@ def default_behaviour(req):
         return reply('{"left": "Red", "right": "blue"}')
     if req["kind"] == "narrative":
         return reply("A 站在畫面左側，先轉頭看向 B；B 隨後抬眼回望。")
+    if req["kind"] == "merge":
+        return reply(json.dumps({"desc": "合併後的描述", "mood": "平靜", "initiator": "A", "tags": ["gaze"]}))
     if req["kind"] == "review":
         return reply(json.dumps({"spatial_issues": [], "temporal_issues": []}))
     if req["kind"] == "cards":
@@ -94,7 +96,7 @@ class FakeLLM:
                 texts = [p["text"] for p in parts if p["type"] == "text"]
                 req = {
                     "kind": next((kind for kind, mark in [
-                        ("probe", "vision test"), ("cards", "character_definition"), ("review", "spatial_issues"),
+                        ("probe", "vision test"), ("merge", "\"mood\""), ("cards", "character_definition"), ("review", "spatial_issues"),
                         ("pass1", "intervals"), ("narrative", "表演短文")] if mark in system), "observe"),
                     "system": system,
                     "user_text": texts[0],

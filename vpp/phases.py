@@ -1,0 +1,224 @@
+"""Phases: merge the per-window beats inside each shot into beats that follow the action.
+
+A window is a few seconds long and every window reports a beat, so the raw beats have the shape of the
+windows rather than of the performance, and neighbours mostly repeat each other. Grouping is done here
+by rule: consecutive window beats of one shot stay together while their descriptions stay alike. A model
+then only rewrites each group as one description; times and evidence frames come from the members.
+
+Grouping was first left to the model. A 7B model merged the first few records of every request and
+returned the rest one by one, so the rule replaced it.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from . import llm, store
+from .schema import TAGS
+from .timeline import slice_timeline
+
+_ROLES = ("before", "transition", "after")
+
+
+class PhaseText(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    desc: str
+    mood: str = ""
+    initiator: Optional[str] = None
+    tags: list[str] = []
+
+    @field_validator("desc")
+    @classmethod
+    def _described(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("desc 不可空白")
+        return value.strip()
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _known_tags(cls, value: Any) -> list[str]:
+        return [t for t in value if t in TAGS] if isinstance(value, list) else []
+
+    @field_validator("initiator", mode="before")
+    @classmethod
+    def _label(cls, value: Any) -> Optional[str]:
+        return value.strip().upper() if isinstance(value, str) and value.strip() else None
+
+    @field_validator("mood", mode="before")
+    @classmethod
+    def _text(cls, value: Any) -> str:
+        return value.strip() if isinstance(value, str) else ""
+
+
+def similarity(a: str, b: str) -> float:
+    """Share of two-character sequences the two texts have in common (0 to 1). Works without word breaks."""
+    grams = lambda text: {text[i:i + 2] for i in range(len(text) - 1)}  # noqa: E731
+    left, right = grams("".join(a.split())), grams("".join(b.split()))
+    if not left or not right:
+        return 1.0 if a.strip() == b.strip() else 0.0
+    return len(left & right) / len(left | right)
+
+
+def _within(members: list[tuple[int, dict]], max_seconds: float) -> list[list[tuple[int, dict]]]:
+    """Cut a run of beats into parts no longer than `max_seconds` (a single beat is never cut)."""
+    parts: list[list[tuple[int, dict]]] = [[]]
+    for member in members:
+        if parts[-1] and member[1]["end"] - parts[-1][0][1]["start"] > max_seconds + 1e-6:
+            parts.append([])
+        parts[-1].append(member)
+    return parts
+
+
+def group(numbered: list[tuple[int, dict]], threshold: float, max_seconds: float) -> list[list[tuple[int, dict]]]:
+    """Consecutive beats of one shot stay together while each reads like the one before it."""
+    runs: list[list[tuple[int, dict]]] = []
+    for n, beat in numbered:
+        previous = runs[-1][-1][1] if runs else None
+        if (previous is None or previous["shot"] != beat["shot"]
+                or similarity(previous["desc"], beat["desc"]) < threshold):
+            runs.append([])
+        runs[-1].append((n, beat))
+    return [part for run in runs for part in _within(run, max_seconds)]
+
+
+def pick_keyframes(members: list[dict], start: float, end: float) -> list[dict]:
+    """Up to three evidence frames for a phase: its first, its last and the one nearest the middle."""
+    seen: dict[str, dict] = {}
+    for beat in members:
+        for kf in beat["keyframes"]:
+            if start - 1e-6 <= kf["time"] <= end + 1e-6:
+                seen.setdefault(kf["frame"], kf)
+    ordered = sorted(seen.values(), key=lambda k: k["time"])
+    if not ordered:  # every frame fell outside after trimming; keep the phase traceable
+        ordered = [min((kf for beat in members for kf in beat["keyframes"]), key=lambda k: abs(k["time"] - start))]
+    picked = [ordered[0]]
+    if len(ordered) > 2:
+        middle = (start + end) / 2
+        picked.append(min(ordered[1:-1], key=lambda k: abs(k["time"] - middle)))
+    if len(ordered) > 1:
+        picked.append(ordered[-1])
+    roles = _ROLES if len(picked) == 3 else (_ROLES[0], _ROLES[2])
+    return [{**{k: v for k, v in kf.items() if k != "file"}, "role": role} for kf, role in zip(picked, roles)]
+
+
+def build_beat(members: list[tuple[int, dict]], text: Optional[PhaseText], labels: set[str]) -> dict:
+    """One merged beat. Without a usable rewrite, the first member's own words stand for the group."""
+    beats = [beat for _, beat in members]
+    first = beats[0]
+    if text is not None and text.initiator in labels:
+        initiator = text.initiator
+    else:  # the model named nobody, or somebody who is not in the cast: go by what the windows recorded
+        votes = Counter(b["initiator"] for b in beats if b["initiator"])
+        initiator = votes.most_common(1)[0][0] if votes else None
+    tags = text.tags if text and text.tags else sorted({t for b in beats for t in b["tags"]})
+    return {
+        "start": first["start"],
+        "end": max(b["end"] for b in beats),
+        "initiator": initiator,
+        "tags": tags,
+        "desc": text.desc if text else first["desc"],
+        "mood": text.mood if text and text.mood.lower() != "unknown" else "",
+        "camera": first.get("camera", ""),
+        "window": first["window"],
+        "window_end": max(b.get("window_end", b["end"]) for b in beats),
+        "shot": first["shot"],
+        "sources": [n for n, _ in members],
+        "members": beats,
+    }
+
+
+def finish(beats: list[dict]) -> list[dict]:
+    """Make consecutive phases meet instead of overlap, then choose each one's evidence frames."""
+    for current, following in zip(beats, beats[1:]):
+        if current["start"] < following["start"] < current["end"]:
+            current["end"] = following["start"]
+    for beat in beats:
+        beat["keyframes"] = pick_keyframes(beat.pop("members"), beat["start"], beat["end"])
+    return beats
+
+
+def attach_dialogue(beats: list[dict], timeline: Optional[list[dict]]) -> None:
+    """Give every transcribed line to exactly one beat: the one it starts in, else the nearest."""
+    if timeline is None:
+        return
+    for beat in beats:
+        beat["dialogue"] = []
+    for entry in timeline:
+        if entry["type"] != "speech" or not beats:
+            continue
+        distance = lambda b: max(b["start"] - entry["start"], entry["start"] - b["end"], 0.0)  # noqa: E731
+        owner = min(beats, key=lambda b: (distance(b), b["start"]))
+        owner["dialogue"].append({"start": entry["start"], "end": entry["end"], "text": entry["text"].strip()})
+
+
+def _request(members: list[tuple[int, dict]], characters: list[dict], setting: str, timeline) -> str:
+    lines = [f"場景：{setting or 'unknown'}", "", "角色："]
+    lines += [f"- {c['id']}：{c['desc']}" for c in characters] or ["- unknown"]
+    lines += ["", f"鏡頭 {members[0][1]['shot']}，同一個階段的記錄："]
+    spoken = set()
+    for n, beat in members:
+        lines.append(f"記錄 {n}｜{beat['start']:.2f}s–{beat['end']:.2f}s｜主動者 {beat['initiator'] or 'unknown'}"
+                     f"｜標籤 {', '.join(beat['tags']) or '-'}")
+        lines.append(beat["desc"])
+        for entry in slice_timeline(timeline or [], beat["start"], beat["end"]):
+            if entry["type"] == "speech" and entry["start"] not in spoken:
+                spoken.add(entry["start"])
+                lines.append(f"對話 [{entry['start']:.2f}s–{entry['end']:.2f}s] {entry['text'].strip()}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def consolidate(
+    run_dir: Path,
+    model_cfg,
+    system: str,
+    window_beats: list[dict],
+    characters: list[dict],
+    setting: str,
+    timeline: Optional[list[dict]],
+    threshold: float,
+    max_seconds: float,
+    ask: Callable[..., dict],
+    log: Callable[[str], None],
+    backoff: float,
+) -> tuple[list[dict], dict]:
+    """Merge window beats into phases. Returns the merged beats and what the rewriting calls did.
+
+    A group whose rewrite failed is still one beat, described in its first member's words, and the
+    next run asks again.
+    """
+    labels = {c["id"].strip().upper() for c in characters}
+    groups = group(list(enumerate(window_beats, 1)), threshold, max_seconds)
+    merged: list[dict] = []
+    stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "by_status": {}}
+    for index, members in enumerate(groups, 1):
+        request = _request(members, characters, setting, timeline)
+        blob = json.dumps([system, model_cfg.api_base, model_cfg.model, model_cfg.temperature, request],
+                          ensure_ascii=False)
+        key = hashlib.sha256(blob.encode("utf-8")).hexdigest()
+        cache = run_dir / "phases" / f"p{index:04d}.json"
+        record = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else None
+        if record is None or record["key"] != key or record["status"] != llm.OK:
+            log(f"[phases] {index}/{len(groups)} shot {members[0][1]['shot']}, "
+                f"{members[0][1]['start']:.1f}s-{members[-1][1]['end']:.1f}s ({len(members)} window beats)")
+            answer = ask(model_cfg, system, request, [], PhaseText, backoff)
+            stats["calls"] += answer["attempts"]
+            for name in ("prompt_tokens", "completion_tokens"):
+                stats[name] += answer["usage"][name]
+            record = {
+                "key": key, "sources": [n for n, _ in members], "status": answer["status"],
+                "detail": answer["detail"], "attempts": answer["attempts"], "raw": answer["raw"],
+                "text": answer["value"].model_dump() if answer["status"] == llm.OK else None,
+            }
+            store.write_json(cache, record)
+        stats["by_status"][record["status"]] = stats["by_status"].get(record["status"], 0) + 1
+        text = PhaseText.model_validate(record["text"]) if record["status"] == llm.OK else None
+        merged.append(build_beat(members, text, labels))
+    for stale in sorted((run_dir / "phases").glob("p*.json"))[len(groups):]:
+        stale.unlink()
+    return finish(merged), stats

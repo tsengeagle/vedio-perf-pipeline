@@ -10,7 +10,7 @@ from typing import Callable, Optional
 
 from pydantic import ValidationError
 
-from . import audio, llm, media, report, store
+from . import audio, llm, media, phases, report, store
 from .assemble import merge_beats, merge_cuts, resolve_observation
 from .config import PipelineConfig, fingerprint
 from .keyframes import index_frames
@@ -364,6 +364,17 @@ def run(
     for beat in beats:
         beat["shot"] = 1 + sum(cut <= beat["start"] + 1e-6 for cut in shots)
 
+    window_beats, phase_stats = beats, None
+    if cfg.beats.unit == "phase" and beats:
+        system = (PROMPT_DIR / "merge.md").read_text(encoding="utf-8").strip()
+        beats, phase_stats = phases.consolidate(
+            run_dir, cfg.llm, system, window_beats, characters, setting, timeline,
+            cfg.beats.similarity, cfg.beats.max_seconds, ask_json, log, backoff)
+        stats["llm_calls"] += phase_stats["calls"]
+        for key in ("prompt_tokens", "completion_tokens"):
+            stats[key] += phase_stats[key]
+    phases.attach_dialogue(beats, timeline)
+
     written = failed = 0
     for beat in beats:
         for kf in beat["keyframes"]:
@@ -379,8 +390,13 @@ def run(
     observation = {
         "video": video.stem, "characters": characters, "setting": setting, "shots": shots,
         "shots_source": "model" if detected is None else f"ffmpeg scene score > {cfg.sampling.scene_threshold:g}",
-        "model_shots": model_cuts, "beats": beats,
+        "model_shots": model_cuts, "beat_unit": cfg.beats.unit, "beats": beats,
     }
+    if phase_stats is not None:
+        # Kept so every phase can be traced back to what the model wrote for each window.
+        observation["window_beats"] = [
+            {k: b[k] for k in ("start", "end", "initiator", "tags", "desc", "window", "shot")} for b in window_beats
+        ]
     by_status: dict[str, int] = {}
     for record in records:
         by_status[record["status"]] = by_status.get(record["status"], 0) + 1
@@ -400,6 +416,10 @@ def run(
         "model_seconds": round(sum(r.get("elapsed", 0.0) for r in records), 4),
         "rejected_references": rejected,
         "beats": len(beats),
+        "beat_unit": cfg.beats.unit,
+        "window_beats": len(window_beats),
+        # A phase whose rewrite failed is described in its first window beat's words.
+        "phase_rewrites_by_status": phase_stats["by_status"] if phase_stats else {},
         "keyframes_written": written,
         "keyframes_failed": failed,
         # The three below describe this invocation only; a resumed run reports less work.
