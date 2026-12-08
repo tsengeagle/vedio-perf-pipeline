@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>角色覆核 __TITLE__</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,"Microsoft JhengHei",sans-serif;margin:0;background:#15171a;color:#e8e8e8;font-size:15px}
+button,select,input{font:inherit;color:inherit;background:#2a2e34;border:1px solid #4a505a;border-radius:6px;padding:4px 10px}
+button{cursor:pointer} button:hover{background:#3a4049}
+button.on{background:#2f6fde;border-color:#2f6fde;color:#fff}
+button.ok{background:#23804a;border-color:#23804a;color:#fff}
+button.big{padding:8px 16px;font-weight:600}
+input[type=checkbox]{width:18px;height:18px;padding:0;vertical-align:middle}
+kbd{font:12px ui-monospace,monospace;background:#000;border:1px solid #555;border-radius:4px;padding:0 5px;margin-left:4px}
+.wrap{display:grid;grid-template-columns:minmax(420px,1fr) minmax(520px,1.3fr);gap:16px;padding:12px 16px;height:100vh}
+.left{display:flex;flex-direction:column;min-height:0;overflow-y:auto}
+.right{overflow-y:auto;min-height:0;padding-right:6px}
+video{width:100%;max-height:52vh;background:#000;border-radius:6px}
+.clock{font:600 22px ui-monospace,monospace;margin:8px 0 4px}
+.clock small{font-size:14px;font-weight:400;color:#aaa;margin-left:12px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+h2{font-size:17px;margin:18px 0 6px;border-bottom:1px solid #3a3f47;padding-bottom:4px}
+h2:first-child{margin-top:0}
+.hint{color:#a0a6b0;font-size:13px;margin:4px 0}
+.item{border:1px solid #3a3f47;border-radius:8px;padding:8px;margin:8px 0;background:#1c1f24}
+.item.done{border-color:#23804a}
+.item.now{background:#26221a}
+.item input[type=text]{flex:1;min-width:160px}
+.badge{font:700 18px ui-monospace,monospace;color:#15171a;background:#ffb020;border-radius:6px;min-width:30px;text-align:center;padding:2px 6px}
+.badge.minor{background:#6a707a}
+.t{font:600 15px ui-monospace,monospace}
+.frames{display:flex;gap:6px;margin:6px 0}
+.frames figure{margin:0;flex:1 1 0;min-width:0;max-width:320px;cursor:pointer}
+.frames img{width:100%;border-radius:4px;display:block;border:2px solid transparent}
+.frames img:hover{border-color:#ffb020}
+.frames figcaption{font:12px ui-monospace,monospace;color:#a0a6b0;text-align:center}
+img.face{height:64px;border-radius:4px;cursor:pointer}
+.said{color:#a0a6b0;font-size:13px;flex-basis:100%;margin-left:4px}
+.person{border-top:1px dashed #3a3f47;padding-top:4px}
+#problems{margin:6px 0;padding:0;list-style:none}
+#problems li{padding:4px 8px;border-radius:6px;margin:3px 0;background:#3a2a12;color:#ffd080}
+#problems li.err{background:#3f1a1a;color:#ff9a9a}
+#problems li.fine{background:#15331f;color:#90e0a8}
+#status{color:#90e0a8;margin-left:8px}
+code{font:13px ui-monospace,monospace;word-break:break-all}
+</style>
+<div class="wrap">
+  <div class="left">
+    <video id="v" preload="auto" controls></video>
+    <div class="clock"><span id="sec">0.00</span> 秒<small>共 <span id="dur"></span> 秒 ／ 目前在第 <span id="shot">1</span> 個鏡頭</small></div>
+    <p class="hint">點右邊任一張影格，影片會停在那個時間；按「播放這個鏡頭」只播該鏡頭。<kbd>空白鍵</kbd> 播放／暫停。</p>
+    <h2>怎麼覆核</h2>
+    <p class="hint">模型已經逐鏡頭認過一次人。請做兩件事：</p>
+    <p class="hint">1.「角色」：確認整支影片有哪些人。兩個代號其實是同一個人就用「合併到」；代號想換（例如讓年長者是 A）就改「代號」，兩個角色會互換；只是路人就勾「次要」，後面的描述不會寫到他。</p>
+    <p class="hint">2.「鏡頭」：每個鏡頭確認在場的人對不對。認錯就改「是誰」，漏掉就按「新增在場的人」，多列就按「移除」。對了按「確認」。</p>
+    <p class="hint">全部確認後按「儲存」，再重新執行同一個 <code>vpp run</code> 指令，管線會用你確認的結果接著往下跑。</p>
+  </div>
+  <div class="right">
+    <h2>儲存</h2>
+    <div class="row">
+      <button id="save" class="big on">儲存覆核結果<kbd>Ctrl+S</kbd></button>
+      <button id="reset">還原成開啟時的內容</button>
+      <span id="status"></span>
+    </div>
+    <p class="hint">存檔位置：<code id="target"></code> <button id="copyPath">複製路徑</button></p>
+    <p class="hint" id="saveHint"></p>
+    <p class="hint">進度也會自動記在這個瀏覽器裡，關掉再開不會不見。</p>
+    <ul id="problems"></ul>
+
+    <h2>角色（<span id="charCount"></span>）</h2>
+    <div id="chars"></div>
+    <div class="row"><button id="addChar">新增角色</button></div>
+
+    <h2>鏡頭（<span id="shotCount"></span>）</h2>
+    <div id="shots"></div>
+  </div>
+</div>
+<datalist id="positions">
+  <option value="前景，畫面左側"><option value="前景，畫面中央"><option value="前景，畫面右側">
+  <option value="背景，畫面左側"><option value="背景，畫面中央"><option value="背景，畫面右側">
+</datalist>
+<script>
+const DATA = __DATA__;
+const LABELS = DATA.labels;
+const KEY = "vpp-cast:" + DATA.target + ":" + DATA.stamp;
+const $ = (id) => document.getElementById(id);
+const v = $("v");
+const SRC = {};
+for (const s of DATA.shots) for (const f of s.frames) SRC[f.id] = f;
+let state = load();
+let saveHandle = null;
+let stopAt = null;
+
+function initial() {
+  return {
+    characters: DATA.characters.map((c) => ({ ...c })),
+    shots: DATA.present.map((s) => ({ shot: s.shot, ok: s.ok, present: s.present.map((p) => ({ ...p })) })),
+  };
+}
+function load() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY));
+    if (saved && Array.isArray(saved.characters) && Array.isArray(saved.shots) && saved.shots.length === DATA.shots.length) return saved;
+  } catch (e) { /* fall through to what the page was built with */ }
+  return initial();
+}
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode: nothing to do */ }
+}
+function changed(full) { persist(); if (full !== false) render(); else renderOutput(); }
+function flash(text) {
+  $("status").textContent = text;
+  clearTimeout(flash.timer);
+  flash.timer = setTimeout(() => { $("status").textContent = ""; }, 8000);
+}
+
+// ---- video ----
+const fmt = (t) => t.toFixed(2);
+function seek(t) { stopAt = null; v.pause(); v.currentTime = Math.min(Math.max(0, t), Math.max(0, DATA.duration - 0.001)); }
+function playShot(s) { v.currentTime = s.start + 0.001; stopAt = s.end - 0.04; v.play(); }
+function toggle() { stopAt = null; if (v.paused) v.play(); else v.pause(); }
+function shotAt(t) { const s = DATA.shots.find((x) => t >= x.start - 1e-6 && t < x.end - 1e-6); return s ? s.shot : DATA.shots.length; }
+
+// ---- edits ----
+const ids = () => state.characters.map((c) => c.id);
+const sightings = (id) => state.shots.filter((s) => s.present.some((p) => p.id === id)).length;
+const sortChars = () => state.characters.sort((a, b) => a.id.localeCompare(b.id));
+function relabel(c, to) {
+  // Taking a label that is in use swaps the two characters' labels everywhere.
+  const from = c.id;
+  const other = state.characters.find((x) => x.id === to);
+  for (const s of state.shots) for (const p of s.present) p.id = p.id === from ? to : p.id === to ? from : p.id;
+  if (other) other.id = from;
+  c.id = to;
+  sortChars();
+  changed();
+}
+function mergeInto(c, to) {
+  for (const s of state.shots) {
+    const already = s.present.some((p) => p.id === to);
+    s.present = s.present.filter((p) => !(p.id === c.id && already));
+    for (const p of s.present) if (p.id === c.id) p.id = to;
+  }
+  state.characters = state.characters.filter((x) => x !== c);
+  changed();
+}
+function removeChar(c) {
+  const n = sightings(c.id);
+  if (n && !confirm(`角色 ${c.id} 出現在 ${n} 個鏡頭，刪除後這些鏡頭不再列出他。確定刪除？`)) return;
+  for (const s of state.shots) s.present = s.present.filter((p) => p.id !== c.id);
+  state.characters = state.characters.filter((x) => x !== c);
+  changed();
+}
+function addChar() {
+  const free = [...LABELS].find((l) => !ids().includes(l));
+  if (!free) return flash(`最多 ${LABELS.length} 個角色`);
+  state.characters.push({ id: free, desc: "", minor: false, frame: null });
+  sortChars();
+  changed();
+  const box = document.querySelector(`input[data-desc="${free}"]`);
+  if (box) box.focus();
+}
+function addPerson(s) {
+  const free = ids().find((id) => !s.present.some((p) => p.id === id));
+  if (!free) return flash("所有角色都已經在這個鏡頭裡；要加新的人請先在上面「新增角色」");
+  s.present.push({ id: free, position: "", appearance: "" });
+  changed();
+}
+
+// ---- output ----
+function problems() {
+  const out = [];
+  if (!state.characters.length) out.push(["warn", "沒有任何角色；影片裡真的沒有人才這樣存"]);
+  for (const c of state.characters) {
+    if (!c.desc.trim()) out.push(["err", `角色 ${c.id} 沒有外觀描述`]);
+    if (!c.minor && !sightings(c.id)) out.push(["warn", `角色 ${c.id} 沒有出現在任何鏡頭；不需要就刪除`]);
+  }
+  for (const s of state.shots) {
+    const here = s.present.map((p) => p.id);
+    if (new Set(here).size !== here.length) out.push(["err", `鏡頭 ${s.shot} 把同一個角色列了兩次`]);
+  }
+  const open = state.shots.filter((s) => !s.ok).map((s) => s.shot);
+  if (open.length) out.push(["err", `還有 ${open.length} 個鏡頭沒有確認：鏡頭 ${open.join("、")}`]);
+  return out;
+}
+function toJson() {
+  return JSON.stringify({
+    video: DATA.name,
+    characters: state.characters.map((c) => ({ id: c.id, desc: c.desc.trim(), minor: !!c.minor, frame: c.frame || null })),
+    shots: state.shots.map((s) => ({ shot: s.shot, present: s.present.map((p) => ({ id: p.id, position: p.position.trim() })) })),
+  }, null, 2) + "\n";
+}
+// The browser never tells a page where a file is, and a page cannot open a path by itself. So the
+// file is chosen once in the dialog, and the handle is kept in IndexedDB for later visits.
+function handles(mode, action) {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open("vpp-cast", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("handles");
+      open.onerror = () => resolve(null);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("handles", mode);
+        const request = action(tx.objectStore("handles"));
+        tx.oncomplete = () => resolve(request.result === undefined ? null : request.result);
+        tx.onerror = tx.onabort = () => resolve(null);
+      };
+    } catch (e) { resolve(null); }
+  });
+}
+function saveHint() {
+  $("saveHint").textContent = !window.showSaveFilePicker ? "這個瀏覽器不能直接寫檔，儲存時會下載檔案，請自行移到上面的位置。"
+    : saveHandle ? `已記住檔案 ${saveHandle.name}，儲存時直接覆寫，不會再問位置。`
+    : "第一次儲存要在對話框裡選上面這個位置（瀏覽器不允許網頁自己寫入指定路徑）；可按「複製路徑」後貼到對話框的檔名欄。";
+}
+async function pickFile() {
+  const handle = await window.showSaveFilePicker({
+    id: "vpp-cast",
+    suggestedName: DATA.file_name,
+    types: [{ description: "JSON", accept: { "application/json": [".json"] } }],
+  });
+  if (handle.name !== DATA.file_name && !confirm(`選到的檔案是 ${handle.name}，不是 ${DATA.file_name}。管線只會讀 ${DATA.file_name}，仍然要存到這個檔案嗎？`)) return null;
+  await handles("readwrite", (store) => store.put(handle, DATA.target));
+  return handle;
+}
+async function save() {
+  const errors = problems().filter((p) => p[0] === "err");
+  if (errors.length) return flash("還不能存：" + errors[0][1]);
+  const text = toJson();
+  const done = "；重新執行同一個 vpp run 指令，管線會接著往下跑";
+  try {
+    if (!saveHandle && window.showSaveFilePicker) {
+      const kept = await handles("readonly", (store) => store.get(DATA.target));
+      if (kept) {
+        if ((await kept.requestPermission({ mode: "readwrite" })) === "granted") saveHandle = kept;
+        else {
+          await handles("readwrite", (store) => store.delete(DATA.target));
+          return flash("沒有取得寫入權限，尚未儲存；再按一次儲存可以重新選檔案");
+        }
+      } else {
+        saveHandle = await pickFile();
+        if (!saveHandle) return flash("尚未儲存");
+      }
+      saveHint();
+    }
+    if (saveHandle) {
+      const writer = await saveHandle.createWritable();
+      await writer.write(text);
+      await writer.close();
+      return flash("已儲存到 " + saveHandle.name + done);
+    }
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    saveHandle = null;
+    await handles("readwrite", (store) => store.delete(DATA.target));
+    saveHint();
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  link.download = DATA.file_name;
+  link.click();
+  flash("已下載 " + DATA.file_name + "，請移到上面的存檔位置" + done);
+}
+
+// ---- drawing ----
+function el(tag, props, ...kids) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  for (const kid of kids) if (kid) node.append(kid);
+  return node;
+}
+function btn(text, cls, onclick, title) { return el("button", { textContent: text, className: cls || "", onclick, title: title || "" }); }
+function pickLabel(value, options, onchange, lead) {
+  const box = el("select");
+  if (lead) box.append(el("option", { textContent: lead, value: "" }));
+  for (const o of options) box.append(el("option", { textContent: o, value: o }));
+  box.value = value;
+  box.onchange = () => { if (box.value) onchange(box.value); };
+  return box;
+}
+function renderChars() {
+  const box = $("chars");
+  box.replaceChildren();
+  const leads = state.characters.filter((c) => !c.minor).length;
+  $("charCount").textContent = `${leads} 個主要` + (state.characters.length > leads ? `、${state.characters.length - leads} 個次要` : "");
+  if (!state.characters.length) box.append(el("p", { className: "hint", textContent: "模型沒有認出任何人。有人的話按「新增角色」。" }));
+  for (const c of state.characters) {
+    const ref = SRC[c.frame];
+    const desc = el("input", { type: "text", value: c.desc, placeholder: "能在其他鏡頭認出他的外觀：年紀、頭髮、鬍子、服裝" });
+    desc.dataset.desc = c.id;
+    desc.oninput = () => { c.desc = desc.value; changed(false); };
+    const minor = el("input", { type: "checkbox", checked: !!c.minor });
+    minor.onchange = () => { c.minor = minor.checked; changed(); };
+    const n = sightings(c.id);
+    const others = ids().filter((id) => id !== c.id);
+    box.append(el("div", { className: "item" },
+      el("div", { className: "row" },
+        el("span", { className: "badge" + (c.minor ? " minor" : ""), textContent: c.id }),
+        ref ? el("img", { className: "face", src: ref.src, title: `${fmt(ref.time)} 秒，點一下跳到這裡`, onclick: () => seek(ref.time) }) : null,
+        desc),
+      el("div", { className: "row" },
+        el("span", { className: "hint", textContent: "代號" }), pickLabel(c.id, [...LABELS], (to) => relabel(c, to)),
+        el("label", {}, minor, " 次要（不進描述）"),
+        el("span", { className: "hint", textContent: n ? `出現在 ${n} 個鏡頭` : "沒有出現在任何鏡頭" }),
+        others.length ? pickLabel("", others, (to) => mergeInto(c, to), "合併到…") : null,
+        btn("刪除", "", () => removeChar(c)))));
+  }
+}
+function renderShots() {
+  const box = $("shots");
+  box.replaceChildren();
+  const done = state.shots.filter((s) => s.ok).length;
+  $("shotCount").textContent = `${state.shots.length} 個，已確認 ${done} 個`;
+  state.shots.forEach((s, i) => {
+    const info = DATA.shots[i];
+    const strip = el("div", { className: "frames" });
+    for (const f of info.frames) {
+      strip.append(el("figure", { onclick: () => seek(f.time), title: "點一下讓影片停在這裡" },
+        el("img", { src: f.src, loading: "lazy", alt: f.id }), el("figcaption", { textContent: fmt(f.time) + " s" })));
+    }
+    const said = info.status !== "OK" ? "模型沒有答出這個鏡頭，請自行填寫在場的人。"
+      : info.count != null && info.count !== s.present.length ? `模型說這個鏡頭有 ${info.count} 個人。` : "";
+    const item = el("div", { className: "item" + (s.ok ? " done" : "") },
+      el("div", { className: "row" },
+        el("span", { className: "badge", textContent: "鏡頭 " + s.shot }),
+        el("span", { className: "t", textContent: `${fmt(info.start)}–${fmt(info.end)} s` }),
+        btn("播放這個鏡頭", "", () => playShot(info)),
+        btn(s.ok ? "已確認 ✓" : "確認", s.ok ? "ok" : "big", () => { s.ok = !s.ok; changed(); })),
+      strip,
+      said ? el("p", { className: "hint", textContent: said }) : null);
+    if (!s.present.length) item.append(el("p", { className: "hint", textContent: "這個鏡頭沒有列出任何人。" }));
+    s.present.forEach((p, k) => {
+      const position = el("input", { type: "text", value: p.position, placeholder: "位置，例如：前景，畫面左側" });
+      position.setAttribute("list", "positions");
+      position.oninput = () => { p.position = position.value; changed(false); };
+      const known = state.characters.find((c) => c.id === p.id);
+      item.append(el("div", { className: "row person" },
+        el("span", { className: "hint", textContent: "是誰" }),
+        pickLabel(p.id, ids(), (to) => { p.id = to; changed(); }),
+        el("span", { className: "hint", textContent: known ? (known.desc.length > 16 ? known.desc.slice(0, 16) + "…" : known.desc) : "" }),
+        position,
+        btn("移除", "", () => { s.present.splice(k, 1); changed(); }),
+        p.appearance ? el("span", { className: "said", textContent: "模型在這個鏡頭看到的是：" + p.appearance }) : null));
+    });
+    item.append(el("div", { className: "row" }, btn("新增在場的人", "", () => addPerson(s))));
+    box.append(item);
+  });
+}
+function renderOutput() {
+  const list = $("problems");
+  list.replaceChildren();
+  const found = problems();
+  if (!found.length) list.append(el("li", { className: "fine", textContent: "每個鏡頭都確認了，可以儲存。" }));
+  for (const [kind, text] of found) list.append(el("li", { className: kind === "err" ? "err" : "", textContent: text }));
+}
+function render() { renderChars(); renderShots(); renderOutput(); }
+function tick() {
+  $("sec").textContent = fmt(v.currentTime);
+  $("shot").textContent = shotAt(v.currentTime);
+  if (stopAt !== null && v.currentTime >= stopAt) { v.pause(); stopAt = null; }
+  requestAnimationFrame(tick);
+}
+
+// ---- wiring ----
+v.src = DATA.video;
+$("dur").textContent = fmt(DATA.duration);
+$("target").textContent = DATA.target;
+$("save").onclick = save;
+$("addChar").onclick = addChar;
+$("copyPath").onclick = () => navigator.clipboard.writeText(DATA.target).then(() => flash("已複製路徑"), () => flash("無法複製，請手動選取路徑"));
+$("reset").onclick = () => {
+  if (!confirm("放棄這個瀏覽器裡記住的修改，回到" + (DATA.saved ? "上次儲存的內容" : "模型的結果") + "？")) return;
+  localStorage.removeItem(KEY);
+  state = initial();
+  render();
+};
+saveHint();
+if (window.showSaveFilePicker) handles("readonly", (store) => store.get(DATA.target)).then((kept) => {
+  if (kept) $("saveHint").textContent = `上次存到 ${kept.name}；儲存時瀏覽器只會問一次是否允許寫入，不用再選檔案。`;
+});
+v.onerror = () => flash("瀏覽器無法播放這支影片；仍可用影格覆核");
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); return save(); }
+  const typing = e.target.tagName === "INPUT" && e.target.type === "text";
+  if (typing) { if (e.key === "Enter" || e.key === "Escape") e.target.blur(); return; }
+  if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); toggle(); }
+});
+// A focused button or select would swallow the next key press, so focus never stays on one.
+document.addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
+document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") e.target.blur(); });
+render();
+requestAnimationFrame(tick);
+</script>
+</html>

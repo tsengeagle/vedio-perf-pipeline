@@ -174,11 +174,24 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `beats.unit` | `window` | beat 的單位。`window`：每個觀察區間一個 beat；`phase`：同一鏡頭內描述相近的相鄰區間合併成一個 beat，再由模型改寫成一段描述並加上氣氛 |
 | `beats.similarity` | 0.5 | `phase` 時，相鄰兩段描述的文字重疊比例達到這個值才算同一階段（0–1）；調高切得較細 |
 | `beats.max_seconds` | 15 | `phase` 時單一 beat 的長度上限，同一動作持續更久會被切開 |
+| `cast.scan` | `false` | 觀察之前先逐鏡頭認一次人，定出全片的角色與每個鏡頭在場的人，觀察時直接告知，不再由每個區間各自判斷。每個鏡頭多一次模型呼叫 |
+| `cast.frames_per_shot` | 4 | 角色掃描時每個鏡頭給模型看幾張影格，不超過 `llm.max_frames_per_call` |
+| `cast.review` | `false` | 角色掃描後停下來等人覆核，見下方「角色覆核」 |
 | `cards.llm` | 沿用 `llm` | 生成卡、短文、審查用的文字模型，欄位同 `llm` |
 | `review.llm` | 沿用 `cards.llm` | 只換一致性審查（G4、G5）的模型，欄位同 `llm` |
 | `review.frames` | `false` | 審查時另外附上每個 beat 的證據影格，檢查文字記錄與畫面是否相符；審查模型必須看得懂圖。每次最多送 `max_frames_per_call` 張，寬度同 `sampling.vlm_image_max_width` |
 
 改動模式、模型、取樣、音訊設定、提示詞或來源影片，會產生新的執行目錄。改 `beats` 不會讓觀察重跑，只重新合併；合併後 beat 變了，生成卡、短文、審查要重跑。改 `cards.llm` 或 `review.llm` 不會讓觀察重跑；改 `review.llm` 只會重跑審查，生成卡與短文沿用。
+
+### 角色覆核
+
+模型認錯人時，整個鏡頭的描述都會跟著錯，而人看幾張影格就能判斷。`cast.scan` 與 `cast.review` 都開啟時：
+
+1. `vpp run` 掃描完角色就停下來（結束碼 3），並印出覆核頁 `cast_review.html` 與存檔位置。
+2. 用瀏覽器開啟覆核頁。上半是全片的角色：可以改外觀描述、互換代號、把兩個代號合併成一個人、標成次要（不進描述）。下半是每個鏡頭取樣的影格與在場的人：認錯就改、漏掉就加、多列就移除，確認後按「確認」。
+3. 每個鏡頭都確認後儲存成執行目錄裡的 `cast_review.json`，再執行同一個 `vpp run` 指令，管線以你確認的結果接著觀察。
+
+之後修改覆核結果再重跑，只有觀察與之後的步驟重做，角色掃描不重跑。經人覆核的執行結果在 `observation.json` 的 `cast.source` 記為 `human`，評分的 `metrics.json` 以 `cast_source` 標示，不要和無人覆核的結果直接比較。整個資料夾批次執行時，每支影片都會各自停在覆核。
 
 ## 輸出
 
@@ -194,6 +207,8 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `cards/card_NNN.md` | 來源、必須保留與允許變更、生成設計項目、英文 Prompt、驗收條件、證據幀 |
 | `cards/card_NNN.prompt.txt` | 只有英文 Prompt，可直接貼入影片模型或交給腳本 |
 | `source.json`、`shots.json`、`plan.json`、`audio_timeline.json`、`sound_activity.json`、`review.json` | 各階段的中間結果 |
+| `cast.json`、`cast/sNNNN.json`、`cast/sNNNN/*.jpg` | 角色掃描的結果（模型原本的回答）、每個鏡頭的檢查點與取樣影格 |
+| `cast_review.html`、`cast_review.json` | 角色覆核頁，以及人確認後的角色與各鏡頭在場的人 |
 | `windows/wNNNN.json`、`phases/pNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
 
 ## 狀態
