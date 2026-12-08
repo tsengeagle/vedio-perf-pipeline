@@ -11,7 +11,7 @@
 | 項目 | 狀態 |
 |---|---|
 | Repo | `tsengeagle/video-perf-pipeline`；2026-12-07 由 `vedio-perf-pipeline` 更名，舊網址會自動轉址 |
-| 程式碼位置 | `main`；PR #1–#13 與 #15 皆已合併（#15 於 2026-12-08 合併，內容是 `beats.unit: phase`、氣氛與對話欄位、轉錄修正） |
+| 程式碼位置 | `main`；PR #1–#13、#15、#16 皆已合併（#15 於 2026-12-08 合併，內容是 `beats.unit: phase`、氣氛與對話欄位、轉錄修正） |
 | CI | `main` 的最新 commit（PR #15 的合併）通過 |
 | 真實執行 | 2026-12-07 在 Windows（RTX 4060 Ti 8 GB、32 GB RAM、LM Studio）完成第一次；結果見 9.1 |
 | Golden set | 建立中。clip02 已標註（8 個 beat、5 個剪接點，`vpp golden check` 通過）並完成第一次評分；描述的人工覆核待做。`golden/manifest.yaml` 與 `golden/clip02.yaml` 還在 Windows 機器上未提交（見 9.2） |
@@ -391,7 +391,7 @@ audio:
 | `initiator_accuracy` | 無法計算 | 13 個預測只有 1 個填了主動者，且沒有配對到 |
 | `description_correct_rate` | 尚無 | 7 筆配對待人工覆核 |
 
-還沒做的：描述的人工覆核（下面第 4 步）、以 `beats.unit: phase` 重跑後比較、提交標註檔。第一個鏡頭（0–2.875 秒）是事後補標的；標註頁現在會列出每個鏡頭已標的 beat 數（PR 待開，分支 `feat/annotate-shots-and-save-target`）。
+還沒做的：描述的人工覆核（下面第 4 步）、以 `beats.unit: phase` 重跑後比較、提交標註檔。第一個鏡頭（0–2.875 秒）是事後補標的；標註頁現在會列出每個鏡頭已標的 beat 數，並記住存檔的檔案（PR #16；存檔對話框的流程只能人工在瀏覽器確認）。
 
 步驟（第 1、3 步已完成）：
 
