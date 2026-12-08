@@ -36,6 +36,7 @@ h2:first-child{margin-top:0}
 .item .t{font:600 15px ui-monospace,monospace;min-width:70px;display:inline-block}
 .item input[type=text]{flex:1;min-width:200px}
 .item .n{font-weight:700;color:#ffb020;min-width:26px}
+.item .n.shot{min-width:58px}
 #problems{margin:6px 0;padding:0;list-style:none}
 #problems li{padding:4px 8px;border-radius:6px;margin:3px 0;background:#3a2a12;color:#ffd080}
 #problems li.err{background:#3f1a1a;color:#ff9a9a}
@@ -83,15 +84,17 @@ table.keys td{padding:2px 12px 2px 0}
       <button id="reset">清空重來</button>
       <span id="status"></span>
     </div>
-    <p class="hint">存到 repo 的 <code>golden/__ID__.yaml</code>。第一次會問存檔位置，之後直接覆寫同一個檔案。進度也會自動記在這個瀏覽器裡，關掉再開不會不見。</p>
+    <p class="hint">存檔位置：<code id="target">golden/__ID__.yaml</code> <button id="copyPath">複製路徑</button></p>
+    <p class="hint" id="saveHint"></p>
+    <p class="hint">進度也會自動記在這個瀏覽器裡，關掉再開不會不見。</p>
     <ul id="problems"></ul>
 
     <h2>角色</h2>
     <div class="row"><span>畫面中需要區分的角色數</span><select id="chars"></select>
       <span class="hint">依出場或由左到右的順序稱為 A、B、C…，全片固定。</span></div>
 
-    <h2>剪接點（<span id="cutCount"></span>）</h2>
-    <p class="hint">程式偵測到的候選。按「跳到」會停在新鏡頭的第一格；按 ← 退一格應該看到完全不同的畫面。是硬切就按「是」，不是就按「不是」。</p>
+    <h2>鏡頭與剪接點（<span id="cutCount"></span>）</h2>
+    <p class="hint">每一列是一個鏡頭的起點：第 1 個鏡頭從影片開頭開始，其餘是程式偵測到的剪接點候選。按「跳到」會停在該鏡頭的第一格；按 ← 退一格應該看到完全不同的畫面。是硬切就按「是」，不是就按「不是」。每個鏡頭都要看過，右邊的數字是該鏡頭已標的 beat 數。</p>
     <div id="cuts"></div>
 
     <h2>Beat（<span id="beatCount"></span>）</h2>
@@ -148,6 +151,15 @@ function step(frames) { v.pause(); seek(now() + frames / fps); }
 function toggle() { stopAt = null; if (v.paused) v.play(); else v.pause(); }
 function shotOf(t) { return confirmed().filter((c) => c <= t + 1e-6).length + 1; }
 const confirmed = () => state.cuts.filter((c) => c.state === "ok").map((c) => c.t);
+// Shot 1 starts at 0; every confirmed cut starts the next one.
+function shots() {
+  const starts = [0, ...confirmed()];
+  return starts.map((start, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1] : DATA.duration;
+    const beats = state.beats.filter((b) => b.start >= start - 1e-6 && b.start < end - 1e-6).length;
+    return { n: i + 1, start, end, beats };
+  });
+}
 
 // ---- edits ----
 function changed(full) { persist(); if (full !== false) render(); else renderOutput(); }
@@ -207,6 +219,9 @@ function problems() {
   const pending = state.cuts.filter((c) => c.state === "new").length;
   if (pending) out.push(["warn", `還有 ${pending} 個候選剪接點沒有確認`]);
   if (!state.beats.length) out.push(["err", "至少要有一個 beat"]);
+  else for (const s of shots()) {
+    if (!s.beats) out.push(["warn", `鏡頭 ${s.n}（${fmt(s.start)}–${fmt(s.end)} 秒）還沒有 beat；確定沒有動作可以略過`]);
+  }
   state.beats.forEach((b, i) => {
     const name = `Beat ${i + 1}`;
     if (b.end === null) out.push(["err", `${name} 還沒有結束時間（選取它後按 E）`]);
@@ -234,16 +249,59 @@ function toYaml() {
   }
   return lines.join("\n") + "\n";
 }
+// The browser never tells a page where a file is, and a page cannot open a path by itself. So the
+// file is chosen once in the dialog, and the handle is kept in IndexedDB for later visits.
+const FILE_NAME = DATA.id + ".yaml";
+const HANDLE_KEY = DATA.target || DATA.id;
+function handles(mode, action) {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open("vpp-annotate", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("handles");
+      open.onerror = () => resolve(null);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("handles", mode);
+        const request = action(tx.objectStore("handles"));
+        tx.oncomplete = () => resolve(request.result === undefined ? null : request.result);
+        tx.onerror = tx.onabort = () => resolve(null);
+      };
+    } catch (e) { resolve(null); }
+  });
+}
+function saveHint() {
+  const picker = !!window.showSaveFilePicker;
+  $("saveHint").textContent = !picker ? "這個瀏覽器不能直接寫檔，儲存時會下載檔案，請自行移到上面的位置。"
+    : saveHandle ? `已記住檔案 ${saveHandle.name}，儲存時直接覆寫，不會再問位置。`
+    : "第一次儲存要在對話框裡選上面這個檔案（瀏覽器不允許網頁自己寫入指定路徑）；可按「複製路徑」後貼到對話框的檔名欄。選過之後會記住，下次開啟不用再選。";
+}
+async function pickFile() {
+  const handle = await window.showSaveFilePicker({
+    id: "vpp-golden",
+    suggestedName: FILE_NAME,
+    types: [{ description: "YAML", accept: { "text/yaml": [".yaml"] } }],
+  });
+  if (handle.name !== FILE_NAME && !confirm(`選到的檔案是 ${handle.name}，不是 ${FILE_NAME}。仍然要存到這個檔案嗎？`)) return null;
+  await handles("readwrite", (store) => store.put(handle, HANDLE_KEY));
+  return handle;
+}
 async function save() {
   const errors = problems().filter((p) => p[0] === "err");
   if (errors.length) return flash("還不能存：" + errors[0][1]);
   const text = toYaml();
   try {
     if (!saveHandle && window.showSaveFilePicker) {
-      saveHandle = await window.showSaveFilePicker({
-        suggestedName: DATA.id + ".yaml",
-        types: [{ description: "YAML", accept: { "text/yaml": [".yaml"] } }],
-      });
+      const kept = await handles("readonly", (store) => store.get(HANDLE_KEY));
+      if (kept) {
+        if ((await kept.requestPermission({ mode: "readwrite" })) === "granted") saveHandle = kept;
+        else {
+          await handles("readwrite", (store) => store.delete(HANDLE_KEY));
+          return flash("沒有取得寫入權限，尚未儲存；再按一次儲存可以重新選檔案");
+        }
+      } else {
+        saveHandle = await pickFile();
+        if (!saveHandle) return flash("尚未儲存");
+      }
+      saveHint();
     }
     if (saveHandle) {
       const writer = await saveHandle.createWritable();
@@ -254,12 +312,14 @@ async function save() {
   } catch (e) {
     if (e && e.name === "AbortError") return;
     saveHandle = null;
+    await handles("readwrite", (store) => store.delete(HANDLE_KEY));
+    saveHint();
   }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([text], { type: "text/yaml" }));
-  link.download = DATA.id + ".yaml";
+  link.download = FILE_NAME;
   link.click();
-  flash("已下載 " + DATA.id + ".yaml，請移到 golden 資料夾");
+  flash("已下載 " + FILE_NAME + "，請移到 golden 資料夾");
 }
 
 // ---- drawing ----
@@ -272,16 +332,27 @@ function btn(text, cls, onclick, title) { return el("button", { textContent: tex
 function renderCuts() {
   const box = $("cuts");
   box.replaceChildren();
-  $("cutCount").textContent = `已確認 ${confirmed().length} 個`;
+  const list = shots();
+  const pending = state.cuts.filter((c) => c.state === "new").length;
+  $("cutCount").textContent = `${list.length} 個鏡頭；剪接點已確認 ${list.length - 1} 個` + (pending ? `、待確認 ${pending} 個` : "");
+  const count = (shot) => el("span", { className: "hint", textContent: shot.beats ? `${shot.beats} 個 beat` : "還沒有 beat" });
+  box.append(el("div", { className: "item row" },
+    el("span", { className: "n shot", textContent: "鏡頭 1" }),
+    el("span", { className: "t", textContent: "0 s" }),
+    btn("跳到", "", () => { v.pause(); seek(0); }),
+    el("span", { className: "hint", textContent: "影片開頭" }), count(list[0])));
   if (!state.cuts.length) box.append(el("p", { className: "hint", textContent: "沒有偵測到剪接點。單一鏡頭的影片不用填；若有漏掉的，停在新鏡頭第一格按 C。" }));
   state.cuts.forEach((c, i) => {
+    const shot = c.state === "ok" ? list.find((s) => s.start === c.t) : null;
     const row = el("div", { className: "item row" },
+      el("span", { className: "n shot", textContent: shot ? "鏡頭 " + shot.n : "" }),
       el("span", { className: "t", textContent: fmt(c.t) + " s" }),
       btn("跳到", "", () => { v.pause(); seek(c.t); }),
       btn("是", c.state === "ok" ? "ok" : "", () => { c.state = "ok"; changed(); }),
       btn("不是", c.state === "no" ? "no" : "", () => { c.state = "no"; changed(); }),
       btn("改成目前時間", "", () => { c.t = now(); c.state = "ok"; state.cuts.sort((a, b) => a.t - b.t); changed(); }),
       el("span", { className: "hint", textContent: c.manual ? "手動新增" : c.state === "new" ? "待確認" : "" }));
+    if (shot) row.append(count(shot));
     if (c.manual) row.append(btn("刪除", "", () => { state.cuts.splice(i, 1); changed(); }));
     box.append(row);
   });
@@ -372,6 +443,12 @@ $("beatEnd").onclick = beatEnd;
 $("cutAdd").onclick = cutAdd;
 $("replay").onclick = replay;
 $("save").onclick = save;
+if (DATA.target) $("target").textContent = DATA.target;
+$("copyPath").onclick = () => navigator.clipboard.writeText($("target").textContent).then(() => flash("已複製路徑"), () => flash("無法複製，請手動選取路徑"));
+saveHint();
+if (window.showSaveFilePicker) handles("readonly", (store) => store.get(HANDLE_KEY)).then((kept) => {
+  if (kept) $("saveHint").textContent = `上次存到 ${kept.name}；儲存時瀏覽器只會問一次是否允許寫入，不用再選檔案。`;
+});
 $("copy").onclick = () => navigator.clipboard.writeText(toYaml()).then(() => flash("已複製"), () => flash("無法複製，請從下方預覽選取"));
 $("reset").onclick = () => {
   if (!confirm("清除這個瀏覽器裡記住的進度，回到檔案原本的內容？")) return;

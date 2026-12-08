@@ -49,6 +49,7 @@ def test_page_carries_the_video_the_suggested_cuts_and_the_existing_annotation(t
     assert data["duration"] == pytest.approx(6.0, abs=0.2) and data["fps"] == 10
     assert data["detected"] == pytest.approx([2.0, 4.0], abs=0.15)
     assert data["shots"] == [2.0] and data["beats"][0]["note"] == "</script><b>x"
+    assert data["target"] == str(existing.resolve())  # the page tells the user where to save
     assert text.count("</script>") == 1  # the note cannot close the script block
 
     # A different starting point must not be mixed up with a draft the browser remembered earlier.
