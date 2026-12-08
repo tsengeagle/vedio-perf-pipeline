@@ -60,3 +60,19 @@ def test_compare_marks_direction():
     assert by["beat_start_mae"]["verdict"] == "worse"  # lower is better
     assert by["shot_recall"]["verdict"] == "n/a"
     assert "pairs" not in by
+
+
+def test_a_run_that_names_the_characters_the_other_way_round_is_reported_and_rewritten():
+    gold = {"shots": [], "beats": [{"start": 0, "initiator": "B", "note": "B 瞄準"}, {"start": 10, "initiator": "A", "note": "A 起身"},
+                                   {"start": 20, "initiator": "B", "note": "B 喝水"}]}
+    pred = {"shots": [], "beats": [{"start": 0, "initiator": "A", "desc": "A 持 M4A 瞄準"}, {"start": 10, "initiator": "B", "desc": "B起身，A趴著"},
+                                   {"start": 20, "initiator": "A", "desc": "A 喝水"}]}
+    m = score(pred, gold)
+    assert m["initiator_accuracy"] == 1.0
+    assert m["label_map"] == {"A": "B", "B": "A"} and m["labels_rewritten"]
+    assert [p["pred_desc"] for p in m["pairs"]] == ["B 持 M4A 瞄準", "A起身，B趴著", "B 喝水"]
+    # The same labels on both sides: nothing to report, nothing rewritten; and a tie keeps the labels as they are.
+    same = score({"shots": [], "beats": gold["beats"][:2] and [{"start": 0, "initiator": "B", "desc": "B 瞄準"}]}, gold)
+    assert same["label_map"] == {} and not same["labels_rewritten"]
+    tie = score({"shots": [], "beats": [{"start": 0, "initiator": "A", "desc": "A"}, {"start": 10, "initiator": "A", "desc": "A"}]}, gold)
+    assert tie["label_map"] == {} and tie["pairs"][0]["pred_desc"] == "A"

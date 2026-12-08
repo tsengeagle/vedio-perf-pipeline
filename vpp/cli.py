@@ -206,7 +206,8 @@ def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None, video
         metrics.update(humanreview.sync(reviews, metrics["pairs"], _relative(run_dir, reviews_path.parent)))
         humanreview.save(reviews_path, reviews)
         beats = [b.model_dump() for b in ann.beats]
-        reviewpage.build_page(reviews, reviews_path, metrics["pairs"], out, beats, video)
+        reviewpage.build_page(reviews, reviews_path, metrics["pairs"], out, beats, video,
+                              metrics["label_map"], metrics["labels_rewritten"])
     store.write_json(out / "metrics.json", metrics)
     store.write_text(out / "eval_report.md", scoring.render_report(ann.video, metrics, _relative(run_dir, out)))
     return metrics
@@ -222,6 +223,10 @@ def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str
         print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
     if metrics["cast_source"]:
         print(f"cast: {'confirmed by a person' if metrics['cast_source'] == 'human' else 'from the model, not reviewed'}")
+    if metrics["label_map"]:
+        names = ", ".join(f"the run's {p} is the annotation's {g or 'nobody'}" for p, g in metrics["label_map"].items())
+        print(f"labels: {names}" + (" (descriptions for review are shown with the annotation's labels)"
+                                   if metrics["labels_rewritten"] else " (descriptions keep the run's labels)"))
     if reviews_path:
         print(f"descriptions: {metrics['description_reviewed']} reviewed, "
               f"{metrics['description_pending']} pending in {reviews_path}")

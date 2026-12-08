@@ -47,6 +47,7 @@ details{margin:6px 0} summary{cursor:pointer;color:#a0c4ff}
     <button id="next">跳到下一筆未判定</button>
     <span id="progress"></span><span id="status"></span>
   </div>
+  <p class="hint" id="labelNote" hidden style="border:1px solid #c80;padding:.5em .8em;border-radius:6px"></p>
   <p class="hint">存檔位置：<code id="target"></code> <button id="copyPath">複製路徑</button>　<span id="saveHint"></span></p>
   <details>
     <summary>怎麼判定與快速鍵</summary>
@@ -278,6 +279,13 @@ function render() {
 
 // ---- wiring ----
 $("target").textContent = DATA.target;
+if (Object.keys(DATA.label_map).length) {
+  const names = Object.entries(DATA.label_map).map(([p, g]) => `這次執行的 ${p} 是標註的 ${g || "（沒有對應）"}`).join("，");
+  $("labelNote").textContent = "角色代號和標註不同：" + names + "。" + (DATA.labels_rewritten
+    ? "下面「模型的描述」已經改用標註的代號顯示，直接對照即可。"
+    : "下面「模型的描述」仍是這次執行的代號，對照時請自行換算。");
+  $("labelNote").hidden = false;
+}
 $("copyPath").onclick = () => navigator.clipboard.writeText(DATA.target).then(() => flash("已複製路徑"), () => flash("無法複製，請手動選取路徑"));
 $("save").onclick = save;
 $("next").onclick = nextPending;

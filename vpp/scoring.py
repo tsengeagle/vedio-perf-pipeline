@@ -1,6 +1,7 @@
 """Score pipeline output against a golden annotation. Pure functions on plain dicts."""
 from __future__ import annotations
 
+import re
 from itertools import permutations
 from typing import Optional
 
@@ -76,19 +77,34 @@ def _ratio(hit: int, total: int) -> Optional[float]:
     return hit / total if total else None
 
 
-def _initiator_accuracy(pairs: list[tuple[Optional[str], Optional[str]]]) -> tuple[Optional[float], int]:
-    """Model character labels are arbitrary, so score under the best label mapping."""
+def _initiator_accuracy(pairs: list[tuple[Optional[str], Optional[str]]]) -> tuple[Optional[float], int, dict]:
+    """Model character labels are arbitrary, so score under the best label mapping.
+
+    Also returns that mapping (the run's label -> the annotation's). The labels as they stand win a tie,
+    so a mapping that renames anyone means the run really names the characters differently.
+    """
     scored = [(p, g) for p, g in pairs if p and g]
     if not scored:
-        return None, 0
+        return None, 0, {}
     pred_labels = sorted({p for p, _ in scored})
     gold_labels = sorted({g for _, g in scored})
     slots = gold_labels + [None] * max(0, len(pred_labels) - len(gold_labels))
-    best = 0
-    for perm in set(permutations(slots, len(pred_labels))):
+    hits = lambda mapping: sum(mapping[p] == g for p, g in scored)  # noqa: E731
+    chosen = {p: p if p in gold_labels else None for p in pred_labels}
+    best = hits(chosen)
+    for perm in sorted(set(permutations(slots, len(pred_labels))), key=str):
         mapping = dict(zip(pred_labels, perm))
-        best = max(best, sum(mapping[p] == g for p, g in scored))
-    return best / len(scored), len(scored)
+        if hits(mapping) > best:
+            best, chosen = hits(mapping), mapping
+    return best / len(scored), len(scored), chosen
+
+
+_LABEL = re.compile(r"(?<![A-Za-z0-9])([A-H])(?![A-Za-z0-9])")
+
+
+def relabel(text: str, label_map: dict) -> str:
+    """Write a description with the annotation's character labels instead of the run's."""
+    return _LABEL.sub(lambda m: label_map.get(m.group(1)) or m.group(1), text)
 
 
 def score(pred: dict, gold: dict) -> dict:
@@ -98,9 +114,13 @@ def score(pred: dict, gold: dict) -> dict:
     p_beats, g_beats = list(pred.get("beats", [])), list(gold.get("beats", []))
     matched = match_times([b["start"] for b in p_beats], [b["start"] for b in g_beats], BEAT_TOLERANCE)
     errors = [abs(p_beats[pi]["start"] - g_beats[gi]["start"]) for pi, gi in matched]
-    accuracy, scored = _initiator_accuracy(
+    accuracy, scored, label_map = _initiator_accuracy(
         [(p_beats[pi].get("initiator"), g_beats[gi].get("initiator")) for pi, gi in matched]
     )
+    # Only a clean renaming is applied to the text: every label of the run stands for one of the annotation's.
+    renamed = {p: g for p, g in label_map.items() if p != g}
+    usable = bool(renamed) and all(label_map.values()) and len(set(label_map.values())) == len(label_map)
+    shown = (lambda text: relabel(text, label_map)) if usable else (lambda text: text)
     hit_p = {pi for pi, _ in matched}
     hit_g = {gi for _, gi in matched}
     return {
@@ -111,12 +131,16 @@ def score(pred: dict, gold: dict) -> dict:
         "beat_start_mae": sum(errors) / len(errors) if errors else None,
         "initiator_accuracy": accuracy,
         "initiator_scored": scored,
+        # The run's label -> the annotation's, where they differ. Descriptions in "pairs" are already
+        # rewritten with the annotation's labels when "labels_rewritten" is true.
+        "label_map": renamed,
+        "labels_rewritten": usable,
         "pairs": [
             {
                 "gold_start": g_beats[gi]["start"],
                 "pred_start": p_beats[pi]["start"],
                 "gold_note": g_beats[gi].get("note", ""),
-                "pred_desc": p_beats[pi].get("desc", ""),
+                "pred_desc": shown(p_beats[pi].get("desc", "")),
                 "pred_keyframes": [k["file"] for k in p_beats[pi].get("keyframes", []) if k.get("file")],
             }
             for pi, gi in matched

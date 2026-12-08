@@ -21,6 +21,7 @@ def _uri(base: Path, relative: str) -> Optional[str]:
 def build_page(
     reviews: ReviewFile, reviews_path: Path, pairs: list[dict], out_dir: Path,
     gold_beats: Optional[list[dict]] = None, video: Optional[Path] = None,
+    label_map: Optional[dict] = None, labels_rewritten: bool = False,
 ) -> Path:
     """Write the page for the review file as it is now; `pairs` says which entries are current."""
     reviews_path = Path(reviews_path).resolve()
@@ -41,6 +42,9 @@ def build_page(
         "error_types": list(get_args(ErrorType)),
         "source": Path(video).resolve().as_uri() if video is not None and Path(video).is_file() else None,
         "entries": entries,
+        # Where the run names the characters differently from the annotation, the reviewer is told.
+        "label_map": label_map or {},
+        "labels_rewritten": labels_rewritten,
     }
     # A changed review file gets a fresh browser-side draft instead of a stale one.
     data["stamp"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
