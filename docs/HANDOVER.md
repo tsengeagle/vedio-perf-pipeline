@@ -11,10 +11,10 @@
 | 項目 | 狀態 |
 |---|---|
 | Repo | `tsengeagle/video-perf-pipeline`；2026-12-07 由 `vedio-perf-pipeline` 更名，舊網址會自動轉址 |
-| 程式碼位置 | `main`；PR #1–#33 皆已合併。#22–#33 是本文件 9.0 所述的角色掃描與覆核、逐人觀察、合併改造、代號防護、window 改名為 segment、覆核頁畫框、位置與姿勢 |
+| 程式碼位置 | `main`；PR #1–#34 皆已合併。#22–#33 是本文件 9.0 所述的角色掃描與覆核、逐人觀察、合併改造、代號防護、window 改名為 segment、覆核頁畫框、位置與姿勢 |
 | CI | `main` 的最新 commit 通過 |
 | 真實執行 | 2026-12-07 在 Windows（RTX 4060 Ti 8 GB、32 GB RAM、LM Studio）完成第一次；結果見 9.1 |
-| Golden set | 建立中。clip02 已標註（8 個 beat、5 個剪接點）並完成五輪描述覆核，都已提交。第二支影片由使用者照 `docs/WALKTHROUGH.md` 第 11 節自行操作中 |
+| Golden set | 建立中。clip02 已標註（8 個 beat、5 個剪接點）並完成五輪描述覆核，都已提交。第二支影片 clip04 已剪好並跑到角色覆核，等使用者覆核與標註（見 9.0「clip04 的進度」） |
 
 已具備的能力：
 
@@ -289,7 +289,7 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 
 #### 下一步（依序）
 
-1. **第二支影片**（使用者決定，2026-12-08）：clip02 的可評項目已經全對，再調下去分不出是真的變好還是只貼合這一支。使用者照 `docs/WALKTHROUGH.md` 第 11 節自行剪片、標註、覆核角色、執行、覆核描述；設定原封不動，這一次的結果才是新流程真正的成績。
+1. **第二支影片 clip04**（使用者決定，2026-12-08）：clip02 的可評項目已經全對，再調下去分不出是真的變好還是只貼合這一支。設定原封不動，這一次的結果才是新流程真正的成績。進度與待辦見下面「clip04 的進度」。
 2. 提高取樣率，處理細微動作與那兩個漏掉的 beat；模型呼叫時間會增加，要一起量。
 3. 補齊 golden set 其餘的影片（9.3）。
 4. 較大的一步：整條管線的操作介面（選影片、選參數、認角色、覆核、接著觀察），需要本機伺服器。使用者提過這個方向，決定先只做角色覆核頁。
@@ -297,12 +297,34 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 
 還沒處理的小問題：提示詞裡判斷姿勢的用語滲進描述；逐人描述偶爾寫進場景（蠟燭、煙霧）；氣氛欄位在 clip02 全部留白；同一設定每次執行的切法不同。
 
+#### clip04 的進度（2026-12-08 收工時）
+
+clip04 是 Tears of Steel 720p 版 172.0–208.0 秒的片段，共 36 秒（`ffmpeg -ss 172 -t 36`，H.264 加 AAC）。使用者指定的範圍；使用者當天在遠端操作不便，所以剪片與第一次執行由 Claude 代做。
+
+| 步驟 | 狀態 |
+|---|---|
+| 剪片 | 完成：`C:/Users/tsengeagle/videos/tears-of-steel/clip04.mp4` |
+| 執行到角色覆核 | 完成，停在覆核（結束碼 3）。執行目錄 `C:/Users/tsengeagle/videos/tears-of-steel/clip04_output/run-b69ecea81b8f/`，用的是 repo 的 `config.yaml`（8B、`observe.per_person: true`、`beats.unit: phase`） |
+| 標註 | **使用者待做**：`vpp annotate`，存成 `golden/clip04.yaml` |
+| 角色覆核 | **使用者待做**：開啟執行目錄的 `cast_review.html`，存成同目錄的 `cast_review.json` |
+| 登記 `golden/manifest.yaml` | 待做，可代做（`source` 的寫法照 clip02 那一筆，時間範圍改為 172.0s–208.0s） |
+| 再執行、評分 | 待做，可代跑；角色覆核存檔後就能跑觀察，評分要等標註 |
+| 描述覆核 | **使用者待做**，在評分之後 |
+| 提交標註、清單、覆核檔 | 待做，可代做 |
+
+給使用者的逐步指南在 `C:/Users/tsengeagle/videos/tears-of-steel/clip04_guide.md`（不在 repo 裡，含每一步的指令與完整路徑）；通用版是 `docs/WALKTHROUGH.md` 第 11 節。
+
+模型的角色掃描結果，**都還沒有經過人確認**：偵測到 7 個剪接點、8 個鏡頭；3 個角色（A 白髮、藍色格紋上衣；B 白髮、紅色上衣；C 黑髮、深色服裝）。要留意：鏡頭 2（0.29–11.25 秒）長 11 秒而模型說沒有人；A 與 B 都是白髮，可能是同一個人被認成兩個；鏡頭 1 只有 0.29 秒，是前一個鏡頭的尾巴。
+
+接手時的做法：先問使用者標註與角色覆核做了沒有。角色覆核存檔後執行 `vpp run <clip04.mp4> --config config.yaml`（約 6–8 分鐘，建議前景執行，見下表「記憶體」）；有了 `golden/clip04.yaml` 之後照 WALKTHROUGH 11.8 評分並產生描述覆核頁。**不要為了 clip04 的結果去改提示詞或設定再重跑**：這一支的用途是驗證，改了就失去意義；要改，先記下原封不動的那次成績。
+
+
 #### 這台 Windows 機器上目前的狀態
 
 | 項目 | 狀態 |
 |---|---|
 | 分支 | `main`，含 PR #28；沒有未提交的修改 |
-| `config.yaml`（不進版控） | 模型已改為 `qwen3-vl-8b-instruct-abliterated`；`beats.unit: "phase"`；**沒有** `observe.per_person`，照 WALKTHROUGH 11.2 要補上 |
+| `config.yaml`（不進版控） | 模型 `qwen3-vl-8b-instruct-abliterated`、`beats.unit: "phase"`、`observe.per_person: true`（使用者於 2026-12-08 補上）；`audio.enabled` 仍是 false |
 | 實驗用設定 | `C:/Users/tsengeagle/Videos/my-test/model_compare/staged_observe_clip02/config_people.yaml`：同上再加 `observe.per_person: true`。同一個資料夾有這一輪的實驗腳本 |
 | LM Studio | 載入 `qwen3-vl-8b-instruct-abliterated`，context 16384、parallel 1。執行 `lms` 前要先 `unset BUN_INSPECT` |
 | clip02 的執行目錄 | `C:/Users/tsengeagle/videos/tears-of-steel/clip02_people/` 下每次改提示詞各有一個 `run-*`；最新的是 `run-c087ef674f62`（位置加姿勢選項題），它的 `cast_review.json` 是使用者補過方框的版本。同層的 `eval_review/` 是評分與描述覆核頁 |
