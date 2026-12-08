@@ -106,3 +106,49 @@ def test_cli_review_loop(tmp_path, capsys):
     assert "reviews/clip01.yaml: 2 reviewed, 0 pending" in capsys.readouterr().out
     (golden / "reviews" / "bad.yaml").write_text("video: bad\nentries:\n  - {key: k}\n", encoding="utf-8")
     assert main(["golden", "check", str(golden)]) == 1
+
+
+def test_review_page_carries_every_entry_and_marks_the_current_ones(tmp_path):
+    import re
+
+    from vpp import reviewpage
+
+    path = tmp_path / "golden" / "reviews" / "clip01.yaml"
+    frame = tmp_path / "run" / "keyframes" / "F1.png"
+    frame.parent.mkdir(parents=True)
+    frame.write_bytes(b"png")
+    reviews = humanreview.ReviewFile(video="clip01")
+    humanreview.sync(reviews, pairs("</script>舊的描述"), "../../run")
+    reviews.entries[0].verdict = "wrong"
+    current = pairs()
+    humanreview.sync(reviews, current, "../../run")
+    humanreview.save(path, reviews)
+
+    page = reviewpage.build_page(reviews, path, current, tmp_path / "out", [{"start": 3.0, "end": 5.5}])
+    text = page.read_text(encoding="utf-8")
+    data = json.loads(re.search(r"const DATA = (.*);\n", text).group(1))
+    assert page.name == "review.html" and "__" not in text and text.count("</script>") == 1
+    assert data["target"] == str(path.resolve()) and data["file_name"] == "clip01.yaml" and data["source"] is None
+    by_desc = {e["pred_desc"]: e for e in data["entries"]}
+    assert len(by_desc) == 3  # the judged old text is history and stays in the file the page writes
+    assert by_desc["</script>舊的描述"]["current"] is False and by_desc["</script>舊的描述"]["verdict"] == "wrong"
+    assert by_desc["A 轉頭"]["current"] is True and by_desc["A 轉頭"]["gold_end"] == 5.5
+    assert by_desc["A 轉頭"]["images"] == [frame.resolve().as_uri()]
+    assert by_desc["B 伸手"]["images"] == [] and by_desc["B 伸手"]["gold_end"] is None
+    assert set(data["error_types"]) == {"direction", "body_part", "contact", "expression", "gaze", "order", "invented", "missing"}
+
+
+def test_the_file_the_review_page_saves_is_a_valid_review_file(tmp_path):
+    # Copied from the page's output; keeps the two formats from drifting apart.
+    saved = tmp_path / "clip02.yaml"
+    saved.write_text(
+        humanreview._HEADER + 'video: "clip02"\nentries:\n- key: "42dbbe700129"\n  gold_start: 0\n'
+        '  gold_note: "B持槍瞄準遠方"\n  pred_start: 0\n  pred_desc: "A 說 \\"hi\\"：轉頭"\n'
+        '  keyframes: ["../run/keyframes/F0001_0000.00s.png"]\n  verdict: partial\n'
+        '  errors: [direction, gaze]\n  comment: "代號反了"\n- key: "7dafed230ad8"\n  gold_start: 2.875\n'
+        '  gold_note: ""\n  pred_start: 2.875\n  pred_desc: "x"\n  keyframes: []\n  verdict: null\n'
+        '  errors: []\n  comment: ""\n', encoding="utf-8")
+    reviews = humanreview.load(saved, "clip02")
+    first, second = reviews.entries
+    assert first.verdict == "partial" and first.errors == ["direction", "gaze"] and first.pred_desc == 'A 說 "hi"：轉頭'
+    assert second.verdict is None and second.keyframes == []

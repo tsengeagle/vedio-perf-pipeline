@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>覆核 __TITLE__</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,"Microsoft JhengHei",sans-serif;margin:0;background:#15171a;color:#e8e8e8;font-size:15px}
+button,input{font:inherit;color:inherit;background:#2a2e34;border:1px solid #4a505a;border-radius:6px;padding:4px 10px}
+button{cursor:pointer} button:hover{background:#3a4049}
+button.on{background:#2f6fde;border-color:#2f6fde;color:#fff}
+button.correct.on{background:#23804a;border-color:#23804a}
+button.partial.on{background:#a8741a;border-color:#a8741a}
+button.wrong.on{background:#8a3030;border-color:#8a3030}
+button.big{padding:8px 16px;font-weight:600}
+kbd{font:12px ui-monospace,monospace;background:#000;border:1px solid #555;border-radius:4px;padding:0 5px;margin-left:4px}
+code{font:13px ui-monospace,monospace;color:#c8d4e8}
+.top{position:sticky;top:0;z-index:2;background:#15171a;border-bottom:1px solid #3a3f47;padding:10px 16px}
+.main{padding:8px 16px 40px;max-width:1500px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.hint{color:#a0a6b0;font-size:13px;margin:4px 0}
+#status{color:#90e0a8;margin-left:8px}
+#progress{font-weight:600;margin-left:8px}
+.item{border:1px solid #3a3f47;border-radius:8px;padding:10px 12px;margin:10px 0;background:#1c1f24}
+.item.sel{border-color:#ffb020;background:#26221a}
+.item.done{border-left:6px solid #4a505a}
+.item.done.correct{border-left-color:#23804a}
+.item.done.partial{border-left-color:#a8741a}
+.item.done.wrong{border-left-color:#8a3030}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0}
+.pair > div{background:#0d0f11;border-radius:6px;padding:8px 10px}
+.pair .who{font-size:12px;color:#8a909a;margin-bottom:4px}
+.pair .text{font-size:17px;line-height:1.5}
+.n{font-weight:700;color:#ffb020;margin-right:8px}
+.frames{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.frames figure{margin:0}
+.frames img{height:190px;border-radius:4px;display:block;cursor:zoom-in}
+.frames img.zoom{height:auto;max-width:100%;cursor:zoom-out}
+.frames figcaption{font:12px ui-monospace,monospace;color:#8a909a}
+.item input[type=text]{flex:1;min-width:260px}
+video{max-height:300px;max-width:100%;background:#000;border-radius:6px;display:block;margin:6px 0}
+h2{font-size:17px;margin:24px 0 6px;border-bottom:1px solid #3a3f47;padding-bottom:4px}
+details{margin:6px 0} summary{cursor:pointer;color:#a0c4ff}
+</style>
+<div class="top">
+  <div class="row">
+    <button id="save" class="big on">儲存<kbd>Ctrl+S</kbd></button>
+    <button id="next">跳到下一筆未判定</button>
+    <span id="progress"></span><span id="status"></span>
+  </div>
+  <p class="hint">存檔位置：<code id="target"></code> <button id="copyPath">複製路徑</button>　<span id="saveHint"></span></p>
+  <details>
+    <summary>怎麼判定與快速鍵</summary>
+    <p class="hint">每一筆把「你的標註」和「模型的描述」並排，下面是模型引用的關鍵幀。只判斷模型的描述和畫面是否相符，不用在意措辭。<b>正確</b>：主要動作、誰做的、方向都對。<b>部分</b>：有對有錯，或漏了重點。<b>錯誤</b>：主要動作不對，或寫了畫面上沒有的事。判為部分或錯誤時可以勾錯在哪裡。存檔後重新執行 <code>vpp eval score</code>，指標才會更新。</p>
+    <p class="hint"><kbd>1</kbd> 正確　<kbd>2</kbd> 部分　<kbd>3</kbd> 錯誤　<kbd>0</kbd> 清除　<kbd>↑</kbd><kbd>↓</kbd> 上一筆／下一筆　<kbd>N</kbd> 寫備註（Enter 結束）　<kbd>P</kbd> 播放這一段影片</p>
+  </details>
+</div>
+<div class="main">
+  <div id="current"></div>
+  <h2 id="oldTitle">先前判定過的紀錄</h2>
+  <p class="hint" id="oldHint">模型這次寫出了不同的文字，這些判定不計入這次的指標；它們會原樣保留在檔案裡。</p>
+  <div id="old"></div>
+</div>
+<script>
+const DATA = __DATA__;
+const VERDICTS = [["correct", "正確", "1"], ["partial", "部分", "2"], ["wrong", "錯誤", "3"]];
+const ERROR_ZH = { direction: "方向", body_part: "身體部位", contact: "接觸", expression: "表情", gaze: "視線", order: "順序", invented: "畫面上沒有", missing: "漏了重點" };
+const KEY = "vpp-review:" + DATA.target + ":" + DATA.stamp;
+const $ = (id) => document.getElementById(id);
+let entries = load();
+const shown = entries.map((e, i) => i).filter((i) => entries[i].current);
+let sel = shown.length ? shown[0] : -1;
+let saveHandle = null;
+let player = null;
+
+function load() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY));
+    if (Array.isArray(saved) && saved.length === DATA.entries.length) return saved;
+  } catch (e) { /* fall through to the embedded file */ }
+  return DATA.entries.map((e) => ({ ...e, errors: [...e.errors] }));
+}
+function changed() {
+  try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch (e) { /* private mode: nothing to do */ }
+  render();
+}
+function flash(text) {
+  $("status").textContent = text;
+  clearTimeout(flash.timer);
+  flash.timer = setTimeout(() => { $("status").textContent = ""; }, 4000);
+}
+const fmt = (t) => String(Math.round(t * 1000) / 1000);
+
+// ---- output: the same fields, in the same order, as vpp writes them ----
+function toYaml() {
+  const q = (text) => JSON.stringify(text);
+  const lines = [DATA.header.trimEnd(), "video: " + q(DATA.video), "entries:" + (entries.length ? "" : " []")];
+  for (const e of entries) {
+    lines.push("- key: " + q(e.key));
+    lines.push("  gold_start: " + e.gold_start);
+    lines.push("  gold_note: " + q(e.gold_note));
+    lines.push("  pred_start: " + e.pred_start);
+    lines.push("  pred_desc: " + q(e.pred_desc));
+    lines.push("  keyframes: [" + e.keyframes.map(q).join(", ") + "]");
+    lines.push("  verdict: " + (e.verdict || "null"));
+    lines.push("  errors: [" + DATA.error_types.filter((k) => e.errors.includes(k)).join(", ") + "]");
+    lines.push("  comment: " + q(e.comment.trim()));
+  }
+  return lines.join("\n") + "\n";
+}
+
+// The browser never tells a page where a file is, and a page cannot open a path by itself. So the
+// file is chosen once in the dialog, and the handle is kept in IndexedDB for later visits.
+function handles(mode, action) {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open("vpp-review", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("handles");
+      open.onerror = () => resolve(null);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("handles", mode);
+        const request = action(tx.objectStore("handles"));
+        tx.oncomplete = () => resolve(request.result === undefined ? null : request.result);
+        tx.onerror = tx.onabort = () => resolve(null);
+      };
+    } catch (e) { resolve(null); }
+  });
+}
+function saveHint() {
+  $("saveHint").textContent = !window.showSaveFilePicker ? "這個瀏覽器不能直接寫檔，儲存時會下載檔案，請自行移到這個位置。"
+    : saveHandle ? `已記住檔案 ${saveHandle.name}，儲存時直接覆寫。`
+    : "第一次儲存要在對話框裡選這個檔案（可貼上複製的路徑），之後會記住。";
+}
+async function pickFile() {
+  const handle = await window.showSaveFilePicker({
+    id: "vpp-reviews",
+    suggestedName: DATA.file_name,
+    types: [{ description: "YAML", accept: { "text/yaml": [".yaml"] } }],
+  });
+  if (handle.name !== DATA.file_name && !confirm(`選到的檔案是 ${handle.name}，不是 ${DATA.file_name}。仍然要存到這個檔案嗎？`)) return null;
+  await handles("readwrite", (store) => store.put(handle, DATA.target));
+  return handle;
+}
+async function save() {
+  const text = toYaml();
+  try {
+    if (!saveHandle && window.showSaveFilePicker) {
+      const kept = await handles("readonly", (store) => store.get(DATA.target));
+      if (kept) {
+        if ((await kept.requestPermission({ mode: "readwrite" })) === "granted") saveHandle = kept;
+        else {
+          await handles("readwrite", (store) => store.delete(DATA.target));
+          return flash("沒有取得寫入權限，尚未儲存；再按一次儲存可以重新選檔案");
+        }
+      } else {
+        saveHandle = await pickFile();
+        if (!saveHandle) return flash("尚未儲存");
+      }
+      saveHint();
+    }
+    if (saveHandle) {
+      const writer = await saveHandle.createWritable();
+      await writer.write(text);
+      await writer.close();
+      return flash("已儲存到 " + saveHandle.name);
+    }
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    saveHandle = null;
+    await handles("readwrite", (store) => store.delete(DATA.target));
+    saveHint();
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/yaml" }));
+  link.download = DATA.file_name;
+  link.click();
+  flash("已下載 " + DATA.file_name + "，請移到上面的位置");
+}
+
+// ---- edits ----
+function setVerdict(i, verdict) {
+  const e = entries[i];
+  e.verdict = e.verdict === verdict ? null : verdict;
+  if (e.verdict === null || e.verdict === "correct") e.errors = [];
+  sel = i;
+  changed();
+}
+function select(i) {
+  if (i < 0 || !entries[i]) return;
+  sel = i;
+  render();
+  const row = document.querySelector(".item.sel");
+  if (row) row.scrollIntoView({ block: "nearest" });
+}
+function move(delta) {
+  const at = shown.indexOf(sel);
+  if (at + delta >= 0 && at + delta < shown.length) select(shown[at + delta]);
+}
+function nextPending() {
+  const at = shown.indexOf(sel);
+  const order = [...shown.slice(at + 1), ...shown.slice(0, at + 1)];
+  const found = order.find((i) => !entries[i].verdict);
+  if (found === undefined) return flash("全部判定完了，記得儲存");
+  select(found);
+}
+function play(i) {
+  const e = entries[i];
+  if (!player) return;
+  const end = e.gold_end === null || e.gold_end === undefined ? e.gold_start + 4 : e.gold_end;
+  player.dataset.stop = end;
+  player.currentTime = e.gold_start;
+  player.play();
+}
+
+// ---- drawing ----
+function el(tag, props, ...kids) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  for (const kid of kids) node.append(kid);
+  return node;
+}
+function btn(text, cls, onclick) { return el("button", { textContent: text, className: cls || "", onclick }); }
+function card(i, number) {
+  const e = entries[i];
+  const head = el("div", { className: "row" }, el("span", { className: "n", textContent: number }));
+  for (const [value, zh, key] of VERDICTS) {
+    head.append(btn(`${zh} ${key}`, value + (e.verdict === value ? " on" : ""), () => setVerdict(i, value)));
+  }
+  if (DATA.source && e.current && i === sel) head.append(btn("播放這一段 P", "", () => play(i)));
+  const pair = el("div", { className: "pair" },
+    el("div", null, el("div", { className: "who", textContent: `你的標註　${fmt(e.gold_start)} 秒起` }), el("div", { className: "text", textContent: e.gold_note || "（沒有寫描述）" })),
+    el("div", null, el("div", { className: "who", textContent: `模型的描述　${fmt(e.pred_start)} 秒起` }), el("div", { className: "text", textContent: e.pred_desc })));
+  const item = el("div", { className: "item" + (i === sel ? " sel" : "") + (e.verdict ? " done " + e.verdict : "") }, head, pair);
+  item.onclick = (event) => { if (!["BUTTON", "INPUT", "IMG", "VIDEO"].includes(event.target.tagName) && sel !== i) select(i); };
+  if (DATA.source && e.current && i === sel) {
+    if (!player) {
+      player = el("video", { src: DATA.source, controls: true, preload: "metadata" });
+      player.ontimeupdate = () => { if (player.dataset.stop && player.currentTime >= Number(player.dataset.stop)) { player.pause(); player.dataset.stop = ""; } };
+    }
+    item.append(player);
+  }
+  const frames = el("div", { className: "frames" });
+  e.images.forEach((src, k) => {
+    const img = el("img", { src, loading: "lazy", title: "點一下放大／縮小" });
+    img.onclick = () => img.classList.toggle("zoom");
+    frames.append(el("figure", null, img, el("figcaption", { textContent: (e.keyframes[k] || "").split("/").pop() })));
+  });
+  if (!e.images.length) frames.append(el("span", { className: "hint", textContent: e.keyframes.length ? "找不到關鍵幀的圖檔（執行目錄可能已移動）" : "模型沒有引用關鍵幀" }));
+  item.append(frames);
+  if (e.verdict === "partial" || e.verdict === "wrong") {
+    const kinds = el("div", { className: "row" }, el("span", { textContent: "錯在哪裡（可複選）" }));
+    for (const kind of DATA.error_types) {
+      kinds.append(btn(ERROR_ZH[kind] || kind, e.errors.includes(kind) ? "on" : "", () => {
+        e.errors = e.errors.includes(kind) ? e.errors.filter((k) => k !== kind) : [...e.errors, kind];
+        sel = i;
+        changed();
+      }));
+    }
+    item.append(kinds);
+  }
+  const note = el("input", { type: "text", value: e.comment, placeholder: "備註（選填）" });
+  note.dataset.note = i;
+  note.oninput = () => { e.comment = note.value; try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch (err) { /* ignore */ } };
+  item.append(el("div", { className: "row" }, note));
+  return item;
+}
+function render() {
+  if (player) player.remove();
+  $("current").replaceChildren();
+  if (!shown.length) $("current").append(el("p", { className: "hint", textContent: "這次的評分沒有配對到任何 beat，沒有需要判定的描述。" }));
+  shown.forEach((i, k) => $("current").append(card(i, "#" + (k + 1))));
+  const old = entries.map((e, i) => i).filter((i) => !entries[i].current);
+  $("oldTitle").hidden = $("oldHint").hidden = !old.length;
+  $("old").replaceChildren(...old.map((i) => card(i, "舊")));
+  const judged = shown.filter((i) => entries[i].verdict);
+  const count = (v) => judged.filter((i) => entries[i].verdict === v).length;
+  $("progress").textContent = `已判定 ${judged.length} / ${shown.length}` +
+    (judged.length ? `：正確 ${count("correct")}、部分 ${count("partial")}、錯誤 ${count("wrong")}` : "");
+}
+
+// ---- wiring ----
+$("target").textContent = DATA.target;
+$("copyPath").onclick = () => navigator.clipboard.writeText(DATA.target).then(() => flash("已複製路徑"), () => flash("無法複製，請手動選取路徑"));
+$("save").onclick = save;
+$("next").onclick = nextPending;
+saveHint();
+if (window.showSaveFilePicker) handles("readonly", (store) => store.get(DATA.target)).then((kept) => {
+  if (kept) $("saveHint").textContent = `上次存到 ${kept.name}；儲存時瀏覽器只會問一次是否允許寫入。`;
+});
+document.addEventListener("keydown", (e) => {
+  const typing = e.target.tagName === "INPUT" && e.target.type === "text";
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); return save(); }
+  if (typing) {
+    if (e.key === "Enter" || e.key === "Escape") e.target.blur();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const verdict = VERDICTS.find((v) => v[2] === key);
+  if (key === "ArrowUp") move(-1);
+  else if (key === "ArrowDown") move(1);
+  else if (verdict && sel >= 0) setVerdict(sel, verdict[0]);
+  else if (key === "0" && sel >= 0) { entries[sel].verdict = null; entries[sel].errors = []; changed(); }
+  else if (key === "n" && sel >= 0) { const box = document.querySelector(`input[data-note="${sel}"]`); if (box) box.focus(); }
+  else if (key === "p" && sel >= 0) play(sel);
+  else return;
+  e.preventDefault();
+});
+// A focused button would swallow the next key press, so focus never stays on one.
+document.addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
+render();
+</script>
+</html>
