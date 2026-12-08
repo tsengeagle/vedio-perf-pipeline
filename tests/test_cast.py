@@ -8,7 +8,7 @@ from fake_llm import FakeLLM, reply
 from test_pipeline import go, load, make_cfg
 from test_scenes import three_shots  # noqa: F401  (fixture)
 from vpp import cast, castpage, cli
-from vpp.config import fingerprint
+from vpp.config import PipelineConfig, fingerprint
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 FRAMES = {"C0011": 1.0, "C0012": 2.0}
@@ -101,7 +101,7 @@ def test_scan_runs_once_per_shot_and_tells_each_window_who_is_there(three_shots,
         shot([("年紀較大，白髮，有鬍子", "前景，畫面左側", cast.NEW), ("年輕，黑色短髮", "背景，畫面右側", "A")]),
         shot([("年紀較大，白髮", "前景", "B"), ("看不清臉，戴頭盔", "背景，畫面右側", cast.NEW)]),
     ]
-    cfg = make_cfg(server, cast={"scan": True, "frames_per_shot": 2})
+    cfg = make_cfg(server, cast={"scan": True, "review": False, "frames_per_shot": 2})
     run_dir, health = go(three_shots, cfg, tmp_path)
     kinds = [r["kind"] for r in server.requests]
     assert kinds[:3] == ["cast"] * 3 and set(kinds[3:]) == {"observe"}
@@ -135,8 +135,8 @@ def test_scan_runs_once_per_shot_and_tells_each_window_who_is_there(three_shots,
 
 
 @needs_ffmpeg
-def test_scan_is_off_by_default_and_turning_it_on_starts_a_separate_run(three_shots, server, tmp_path):  # noqa: F811
-    plain, scanning = make_cfg(server), make_cfg(server, cast={"scan": True})
+def test_a_run_with_the_scan_does_not_share_a_directory_with_one_without(three_shots, server, tmp_path):  # noqa: F811
+    plain, scanning = make_cfg(server), make_cfg(server, cast={"scan": True, "review": False})
     assert fingerprint(plain) == fingerprint(scanning)  # the config hash alone does not change ...
     a, _ = go(three_shots, plain, tmp_path)
     assert all(r["kind"] == "observe" for r in server.requests) and not (a / "cast.json").exists()
@@ -152,7 +152,7 @@ def test_a_shot_whose_scan_fails_leaves_the_windows_without_a_presence_list(thre
     known = lambda req: reply(json.dumps({"count": 1, "people": [  # noqa: E731
         {"appearance": "年輕", "position": "前景", "frame": req["frame_ids"][0], "who": "A"}]}))
     server.script = [good, bad, bad, bad, known]  # shot 2 fails on every attempt (max_retries is 2)
-    run_dir, health = go(three_shots, make_cfg(server, cast={"scan": True, "frames_per_shot": 1}), tmp_path)
+    run_dir, health = go(three_shots, make_cfg(server, cast={"scan": True, "review": False, "frames_per_shot": 1}), tmp_path)
     scanned = load(run_dir, "cast.json")
     assert [s["status"] for s in scanned["shots"]] == ["OK", "INVALID", "OK"]
     assert scanned["shots"][1]["present"] is None and health["cast_shots_by_status"] == {"OK": 2, "INVALID": 1}
@@ -185,7 +185,7 @@ def page_data(run_dir):
 @needs_ffmpeg
 def test_with_review_on_the_run_stops_after_the_scan_and_goes_on_with_what_the_person_saved(three_shots, server, tmp_path):  # noqa: F811
     server.script = list(WRONG_SCAN)
-    cfg = make_cfg(server, cast={"scan": True, "review": True, "frames_per_shot": 2})
+    cfg = make_cfg(server, cast={"scan": True, "review": True, "boxes": False, "frames_per_shot": 2})
     with pytest.raises(cast.ReviewPending) as pending:
         go(three_shots, cfg, tmp_path)
     run_dir = pending.value.target.parent
@@ -241,7 +241,7 @@ def test_with_review_on_the_run_stops_after_the_scan_and_goes_on_with_what_the_p
 
 @needs_ffmpeg
 def test_an_unattended_run_and_a_reviewed_one_do_not_share_a_directory(three_shots, server, tmp_path):  # noqa: F811
-    unattended, _ = go(three_shots, make_cfg(server, cast={"scan": True}), tmp_path)
+    unattended, _ = go(three_shots, make_cfg(server, cast={"scan": True, "review": False}), tmp_path)
     assert load(unattended, "health.json")["cast_source"] == "model" and not (unattended / castpage.PAGE).exists()
     with pytest.raises(cast.ReviewPending) as pending:
         go(three_shots, make_cfg(server, cast={"scan": True, "review": True}), tmp_path)
@@ -279,3 +279,49 @@ def test_the_command_line_says_what_to_do_when_a_review_is_pending(three_shots, 
     code = cli.main(["run", str(three_shots), "--config", str(config), "--out", str(tmp_path / "out")])
     out = capsys.readouterr().out
     assert code == 3 and "[paused]" in out and castpage.PAGE in out and cast.REVIEW_FILE in out
+
+
+def test_the_scan_and_its_review_are_on_unless_turned_off():
+    cfg = PipelineConfig.model_validate({"llm": {"api_base": "http://x/v1", "model": "m"}, "prompt_mode": "MODE_CLOUD_SFW"})
+    assert cfg.cast.scan and cfg.cast.review and cfg.cast.boxes
+
+
+def test_boxes_become_fractions_of_the_frame_one_per_character():
+    people = [{"who": "A", "box": [500, 900, 100, 200]},   # corners given the other way round
+              {"who": "A", "box": [0, 0, 10, 10]},          # the same character again
+              {"who": "B", "box": [300, 300, 300, 800]},    # no width
+              {"who": "C", "box": [-20, 0, 1200, 1000]},    # outside the frame
+              {"who": cast.OTHER, "box": [0, 0, 100, 100]}, {"who": cast.OTHER, "box": [900, 0, 1000, 100]}]
+    assert cast.clean_boxes(people) == [
+        {"id": "A", "box": [0.1, 0.2, 0.5, 0.9]}, {"id": "C", "box": [0.0, 0.0, 1.0, 1.0]},
+        {"id": None, "box": [0.0, 0.0, 0.1, 0.1]}, {"id": None, "box": [0.9, 0.0, 1.0, 0.1]}]  # strangers are all kept
+    with pytest.raises(ValidationError):
+        cast.box_model(["A"]).model_validate({"people": [{"who": "A", "box": [1, 2, 3]}]})
+
+
+@needs_ffmpeg
+def test_the_review_page_shows_where_the_model_placed_each_character(three_shots, server, tmp_path):  # noqa: F811
+    cfg = make_cfg(server, cast={"scan": True, "frames_per_shot": 2})  # review and boxes are the default
+    with pytest.raises(cast.ReviewPending) as pending:
+        go(three_shots, cfg, tmp_path)
+    run_dir = pending.value.target.parent
+    kinds = [r["kind"] for r in server.requests]
+    assert kinds == ["cast"] * 3 + ["locate"] * 6  # one question per sampled frame, after the scan
+    asked = server.requests[3]
+    assert asked["images"] == 1 and "- A：red shirt" in asked["user_text"] and "- B：blue shirt" in asked["user_text"]
+    data = page_data(run_dir)
+    assert data["boxed"] is True and [c["origin"] for c in data["characters"]] == [["A"], ["B"]]
+    assert all(f["boxes"] == [{"id": "A", "box": [0.1, 0.2, 0.5, 0.9]}] for s in data["shots"] for f in s["frames"])
+
+    # Waiting again asks nothing again; a saved review keeps which of the scan's labels each character was.
+    with pytest.raises(cast.ReviewPending):
+        go(three_shots, cfg, tmp_path)
+    assert len(server.requests) == 9
+    save_review(run_dir, {
+        "characters": [{"id": "A", "desc": "blue shirt", "minor": False, "origin": ["B"]},
+                       {"id": "B", "desc": "red shirt", "minor": False, "origin": ["A"]}],
+        "shots": [{"shot": n, "present": [{"id": "B", "position": "前景"}]} for n in (1, 2, 3)],
+    })
+    go(three_shots, cfg, tmp_path)
+    assert [c["origin"] for c in page_data(run_dir)["characters"]] == [["B"], ["A"]]
+    assert sum(r["kind"] == "locate" for r in server.requests) == 6

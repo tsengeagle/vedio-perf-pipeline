@@ -33,6 +33,10 @@ h2:first-child{margin-top:0}
 .frames figure{margin:0;flex:1 1 0;min-width:0;max-width:320px;cursor:pointer}
 .frames img{width:100%;border-radius:4px;display:block;border:2px solid transparent}
 .frames img:hover{border-color:#ffb020}
+.frames .pic{position:relative}
+.frames .box{position:absolute;border:2px solid;pointer-events:none}
+.frames .box span{position:absolute;left:-2px;top:-2px;font:700 12px ui-monospace,monospace;color:#000;padding:0 4px}
+body.nobox .frames .box{display:none}
 .frames figcaption{font:12px ui-monospace,monospace;color:#a0a6b0;text-align:center}
 img.face{height:64px;border-radius:4px;cursor:pointer}
 .said{color:#a0a6b0;font-size:13px;flex-basis:100%;margin-left:4px}
@@ -73,6 +77,7 @@ code{font:13px ui-monospace,monospace;word-break:break-all}
     <div class="row"><button id="addChar">新增角色</button></div>
 
     <h2>鏡頭（<span id="shotCount"></span>）</h2>
+    <p class="hint" id="boxHint"><label><input type="checkbox" id="showBoxes" checked> 顯示方框</label>　方框是模型另外逐張影格標出的角色位置，顏色與代號跟著上面的角色，灰色的「?」是模型認不出是誰的人；它和下面列出的在場名單是分開問的，兩者不一致的鏡頭請特別留意。</p>
     <div id="shots"></div>
   </div>
 </div>
@@ -83,6 +88,7 @@ code{font:13px ui-monospace,monospace;word-break:break-all}
 <script>
 const DATA = __DATA__;
 const LABELS = DATA.labels;
+const COLORS = ["#ff5a5a", "#4fd0ff", "#ffd23f", "#7be07b", "#ff8ad8", "#ffa040", "#b39cff", "#e0e0e0"];
 const KEY = "vpp-cast:" + DATA.target + ":" + DATA.stamp;
 const $ = (id) => document.getElementById(id);
 const v = $("v");
@@ -131,7 +137,7 @@ function relabel(c, to) {
   const from = c.id;
   const other = state.characters.find((x) => x.id === to);
   for (const s of state.shots) for (const p of s.present) p.id = p.id === from ? to : p.id === to ? from : p.id;
-  if (other) other.id = from;
+  if (other) other.id = from;  // `origin` stays with each character: the boxes follow the person, not the letter
   c.id = to;
   sortChars();
   changed();
@@ -144,6 +150,7 @@ function mergeInto(c, to) {
     s.present = s.present.filter((p) => !(p.id === c.id && already));
     for (const p of s.present) if (p.id === c.id) p.id = to;
   }
+  target.origin = [...(target.origin || []), ...(c.origin || [])];
   state.characters = state.characters.filter((x) => x !== c);
   changed();
 }
@@ -157,7 +164,7 @@ function removeChar(c) {
 function addChar() {
   const free = [...LABELS].find((l) => !ids().includes(l));
   if (!free) return flash(`最多 ${LABELS.length} 個角色`);
-  state.characters.push({ id: free, desc: "", minor: false, frame: null });
+  state.characters.push({ id: free, desc: "", minor: false, frame: null, origin: [] });
   sortChars();
   changed();
   const box = document.querySelector(`input[data-desc="${free}"]`);
@@ -189,7 +196,7 @@ function problems() {
 function toJson() {
   return JSON.stringify({
     video: DATA.name,
-    characters: state.characters.map((c) => ({ id: c.id, desc: c.desc.trim(), minor: !!c.minor, frame: c.frame || null })),
+    characters: state.characters.map((c) => ({ id: c.id, desc: c.desc.trim(), minor: !!c.minor, frame: c.frame || null, origin: c.origin || [] })),
     shots: state.shots.map((s) => ({ shot: s.shot, present: s.present.map((p) => ({ id: p.id, position: p.position.trim() })) })),
   }, null, 2) + "\n";
 }
@@ -319,8 +326,18 @@ function renderShots() {
     const info = DATA.shots[i];
     const strip = el("div", { className: "frames" });
     for (const f of info.frames) {
+      const pic = el("div", { className: "pic" }, el("img", { src: f.src, loading: "lazy", alt: f.id }));
+      for (const b of f.boxes) {
+        // The box carries the scan's label; it is shown under the label that character has now.
+        const owner = b.id ? state.characters.find((c) => (c.origin || []).includes(b.id)) : null;
+        const color = owner ? COLORS[LABELS.indexOf(owner.id) % COLORS.length] : "#9aa0aa";
+        const [x1, y1, x2, y2] = b.box.map((n) => 100 * n);
+        const frame = el("div", { className: "box", style: `left:${x1}%;top:${y1}%;width:${x2 - x1}%;height:${y2 - y1}%;border-color:${color}` },
+          el("span", { textContent: owner ? owner.id : "?", style: `background:${color}` }));
+        pic.append(frame);
+      }
       strip.append(el("figure", { onclick: () => seek(f.time), title: "點一下讓影片停在這裡" },
-        el("img", { src: f.src, loading: "lazy", alt: f.id }), el("figcaption", { textContent: fmt(f.time) + " s" })));
+        pic, el("figcaption", { textContent: fmt(f.time) + " s" })));
     }
     const said = info.status !== "OK" ? "模型沒有答出這個鏡頭，請自行填寫在場的人。"
       : info.count != null && info.count !== s.present.length ? `模型說這個鏡頭有 ${info.count} 個人。` : "";
@@ -377,6 +394,8 @@ $("reset").onclick = () => {
   state = initial();
   render();
 };
+$("boxHint").hidden = !DATA.boxed;
+$("showBoxes").onchange = () => document.body.classList.toggle("nobox", !$("showBoxes").checked);
 saveHint();
 if (window.showSaveFilePicker) handles("readonly", (store) => store.get(DATA.target)).then((kept) => {
   if (kept) $("saveHint").textContent = `上次存到 ${kept.name}；儲存時瀏覽器只會問一次是否允許寫入，不用再選檔案。`;

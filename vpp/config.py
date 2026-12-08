@@ -94,13 +94,18 @@ class BeatsConfig(_Strict):
 
 class CastConfig(_Strict):
     # Before observing, go through the video shot by shot and settle who is who. Later stages are then
-    # told who is in each shot. Off by default: it adds one model call per shot.
-    scan: bool = False
+    # told who is in each shot. One model call per shot.
+    scan: bool = True
     # Frames shown per shot; never more than llm.max_frames_per_call.
     frames_per_shot: int = Field(4, gt=0)
     # Stop after the scan and wait for a person to check it on the review page (cast_review.html in the
     # run directory). Running the same command again after saving goes on with the confirmed cast.
-    review: bool = False
+    # On by default: a wrong name turns a whole shot around, and a person sees it at a glance.
+    # Turn it off for unattended runs; they then go on with whatever the model said.
+    review: bool = True
+    # For the review page, also ask where each character is in every sampled frame and draw the boxes.
+    # One more call per frame; nothing after the review uses them.
+    boxes: bool = True
 
 
 class PipelineConfig(_Strict):

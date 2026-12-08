@@ -14,26 +14,28 @@ _TEMPLATE = Path(__file__).with_name("cast.html")
 PAGE = "cast_review.html"
 
 
-def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Optional[dict] = None) -> Path:
+def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Optional[dict] = None,
+          boxes: Optional[dict] = None) -> Path:
     """Write the page into the run directory. It starts from the saved review when there is one, else from the scan."""
     run_dir = Path(run_dir).resolve()
     shots = [{
         "shot": s["shot"], "start": s["start"], "end": s["end"], "status": s["status"], "count": s.get("count"),
         # Relative to the page, which sits in the run directory next to cast/.
-        "frames": [{"id": fid, "time": ts, "src": f"cast/s{s['shot']:04d}/{fid}.jpg"}
+        # `boxes` are where the model placed each character of the scan, as fractions of the frame.
+        "frames": [{"id": fid, "time": ts, "src": f"cast/s{s['shot']:04d}/{fid}.jpg", "boxes": (boxes or {}).get(fid, [])}
                    for fid, ts in (s.get("frames") or {}).items()],
     } for s in scanned["shots"]]
     said = {s["shot"]: s.get("present") or [] for s in scanned["shots"]}
     if review is not None:
-        characters = [{"id": c["id"], "desc": c["desc"], "minor": c["minor"], "frame": c.get("frame")}
-                      for c in review["characters"]]
+        characters = [{"id": c["id"], "desc": c["desc"], "minor": c["minor"], "frame": c.get("frame"),
+                       "origin": c.get("origin") or []} for c in review["characters"]]
         confirmed = {s["shot"]: s["present"] for s in review["shots"]}
         present = [{"shot": s["shot"], "ok": s["shot"] in confirmed,
                     "present": [{"id": p["id"], "position": p["position"], "appearance": ""}
                                 for p in confirmed.get(s["shot"], [])]} for s in shots]
     else:
-        characters = [{"id": c["id"], "desc": c["desc"], "minor": bool(c.get("minor")), "frame": c.get("frame")}
-                      for c in scanned["characters"]]
+        characters = [{"id": c["id"], "desc": c["desc"], "minor": bool(c.get("minor")), "frame": c.get("frame"),
+                       "origin": [c["id"]]} for c in scanned["characters"]]
         present = [{"shot": s["shot"], "ok": False,
                     "present": [{"id": p["id"], "position": p["position"], "appearance": p.get("appearance", "")}
                                 for p in said[s["shot"]]]} for s in shots]
@@ -45,6 +47,7 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
         "file_name": REVIEW_FILE,
         "labels": LABELS,
         "saved": review is not None,
+        "boxed": boxes is not None,
         "shots": shots,
         "characters": characters,
         "present": present,

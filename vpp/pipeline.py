@@ -52,6 +52,9 @@ def load_prompts(mode: str) -> dict[str, str]:
     # Hashed apart from the rest, and only used when the scan is on, so runs without it keep their fingerprint.
     prompts["cast"] = mode_text + "\n\n" + read("cast.md")
     prompts["cast_sha"] = hashlib.sha256(prompts["cast"].encode("utf-8")).hexdigest()
+    role, rules = read("locate.md").split("\n---\n")
+    # Without the mode text: with it in front, the model returns no boxes for most frames (measured on clip02).
+    prompts["locate"] = (role, rules)
     return prompts
 
 
@@ -371,7 +374,13 @@ def run(
             stats[key] += cast_stats[key]
         if cfg.cast.review:
             review = cast.read_review(run_dir / cast.REVIEW_FILE)
-            page = castpage.build(video, info.duration, run_dir, scanned, review)
+            boxes = None
+            if cfg.cast.boxes:
+                boxes, box_stats = cast.locate(run_dir, cfg.llm, prompts["locate"], scanned, ask_json, log, backoff)
+                stats["llm_calls"] += box_stats["calls"]
+                for key in ("prompt_tokens", "completion_tokens"):
+                    stats[key] += box_stats[key]
+            page = castpage.build(video, info.duration, run_dir, scanned, review, boxes)
             if review is None:
                 log(f"[cast] waiting for review: {page}")
                 raise cast.ReviewPending(page, run_dir / cast.REVIEW_FILE)

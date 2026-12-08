@@ -6,18 +6,20 @@ stages are told who is in each shot instead of working it out again.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Callable, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, conlist, create_model
 
 from . import llm, media, store
 from .phases import similarity
 
 LABELS = "ABCDEFGH"
 NEW = "新角色"
+OTHER = "其他"
 # A "new" person described almost word for word like a known one is that known person.
 SAME_APPEARANCE = 0.8
 # What the review page saves into the run directory. With it there, the run goes on with the human's cast.
@@ -160,6 +162,73 @@ def scan(
     return result, stats
 
 
+def box_model(known: list[str]) -> type[BaseModel]:
+    """Every visible person gets a box, then a name. Asked only for the listed characters, the model
+    returns nothing for half the frames; with "someone else" allowed it boxes whoever is there."""
+    who = Literal[tuple(known + [OTHER])]  # type: ignore[valid-type]
+    person = create_model("BoxedPerson", __base__=_Lenient,
+                          box=(conlist(int, min_length=4, max_length=4), ...), who=(who, ...))
+    return create_model("FrameBoxes", __base__=_Lenient, people=(list[person], ...))
+
+
+def clean_boxes(people: list[dict]) -> list[dict]:
+    """Boxes as fractions of the frame, corners in order; one per character, and none without an area.
+    A person the model could not name has the id None."""
+    boxes: list[dict] = []
+    for person in people:
+        x1, y1, x2, y2 = (min(1000, max(0, v)) / 1000 for v in person["box"])
+        box = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
+        who = None if person["who"] == OTHER else person["who"]
+        if box[2] - box[0] < 0.005 or box[3] - box[1] < 0.005 or (who and any(b["id"] == who for b in boxes)):
+            continue
+        boxes.append({"id": who, "box": box})
+    return boxes
+
+
+def locate(run_dir: Path, cfg, prompt: tuple[str, str], scanned: dict, ask_json: Callable, log: Callable[[str], None],
+           backoff: float) -> tuple[dict, dict]:
+    """Where the model sees each character, per sampled frame: {frame id: [{id, box}]}. Only for the review page.
+
+    One call per frame, apart from the scan: asked for boxes in the same breath, the scan names people worse.
+    """
+    stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "by_status": {}}
+    cast = scanned["characters"]
+    found: dict[str, list[dict]] = {}
+    if not cast:
+        return found, stats
+    # The rules travel with the frame in the user message; that is the form the box experiment was run in.
+    system, rules = prompt
+    roster = rules + "\n\n這支影片的角色：\n" + "\n".join(f"- {c['id']}：{c['desc']}" for c in cast)
+    key = hashlib.sha256(json.dumps([system, cfg.api_base, cfg.model, roster], ensure_ascii=False).encode("utf-8")).hexdigest()
+    model = box_model([c["id"] for c in cast])
+    for shot in scanned["shots"]:
+        n = shot["shot"]
+        cache = run_dir / "cast" / f"b{n:04d}.json"
+        record = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else None
+        if record is None or record["key"] != key:
+            record = {"key": key, "frames": {}}
+        todo = [fid for fid in shot.get("frames") or {} if record["frames"].get(fid, {}).get("status") != llm.OK]
+        if todo:
+            log(f"[cast] boxes {n}/{len(scanned['shots'])}")
+        for fid in todo:
+            image = run_dir / "cast" / f"s{n:04d}" / f"{fid}.jpg"
+            if not image.is_file():
+                continue
+            # No frame label either: there is one frame, and the label alone was enough to empty the answers.
+            answer = ask_json(cfg, system, roster, [("", image)], model, backoff)
+            stats["calls"] += answer["attempts"]
+            for name in ("prompt_tokens", "completion_tokens"):
+                stats[name] += answer["usage"][name]
+            boxes = clean_boxes(answer["value"].model_dump()["people"]) if answer["status"] == llm.OK else []
+            record["frames"][fid] = {"status": answer["status"], "detail": answer["detail"], "raw": answer["raw"], "boxes": boxes}
+        if todo:
+            store.write_json(cache, record)
+        for fid, frame in record["frames"].items():
+            stats["by_status"][frame["status"]] = stats["by_status"].get(frame["status"], 0) + 1
+            found[fid] = frame["boxes"]
+    return found, stats
+
+
 class _Seen(_Lenient):
     id: str
     position: str = ""
@@ -175,6 +244,8 @@ class _ReviewedCharacter(_Lenient):
     desc: str
     minor: bool = False
     frame: Optional[str] = None
+    # The scan's labels this character stands for; the review page uses it to relabel the model's boxes.
+    origin: list[str] = []
 
 
 class _Review(_Lenient):

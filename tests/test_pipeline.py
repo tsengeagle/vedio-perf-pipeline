@@ -37,6 +37,8 @@ def make_cfg(server, **over):
         "sampling": {"strategy": "fixed", "coarse_fps": 0.5, "fine_fps": 1.0,
                      "chunk_seconds": 6, "overlap_seconds": 1, "vlm_image_max_width": 160},
         "audio": {"enabled": False, "sound_activity": False},
+        # Most tests are about the stages after the cast; the cast scan and its review have their own.
+        "cast": {"scan": False},
     }
     for key, value in over.items():
         data[key] = {**data.get(key, {}), **value} if isinstance(value, dict) else value
