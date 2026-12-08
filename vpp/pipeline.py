@@ -50,7 +50,9 @@ def load_prompts(mode: str) -> dict[str, str]:
     blob = json.dumps(prompts, sort_keys=True, ensure_ascii=False).encode("utf-8")
     prompts["sha"] = hashlib.sha256(blob).hexdigest()
     # Hashed apart from the rest, and only used when the scan is on, so runs without it keep their fingerprint.
-    prompts["cast"] = mode_text + "\n\n" + read("cast.md")
+    # The mode text is about describing action; in front of the cast rules it makes the model list one
+    # person of a two-person shot twice (measured on clip02), so the scan goes without it.
+    prompts["cast"] = read("cast.md")
     prompts["cast_sha"] = hashlib.sha256(prompts["cast"].encode("utf-8")).hexdigest()
     role, rules = read("locate.md").split("\n---\n")
     # Without the mode text: with it in front, the model returns no boxes for most frames (measured on clip02).
