@@ -107,6 +107,27 @@ table.keys td{padding:2px 12px 2px 0}
 </div>
 <script>
 const DATA = __DATA__;
+// Opened through `vpp ui`: the server holds the files, so saving needs no dialog and pictures and video come over http.
+const UI = window.VPP_UI || null;
+function viaUi(src) {
+  if (!UI || !src) return src;
+  if (src.startsWith("file:")) return "/file?path=" + encodeURIComponent(src);
+  return /^([a-z]+:|[/])/i.test(src) ? src : UI.files + src;
+}
+async function saveToUi(text, done) {
+  try {
+    const res = await fetch(UI.save, { method: "POST", headers: { "X-VPP": "1" }, body: text });
+    const out = await res.json();
+    if (!res.ok) return flash("沒有存成：" + out.error);
+    flash("已儲存到 " + out.saved + (done || ""));
+  } catch (e) { flash("沒有存成：連不上 vpp ui，請確認它還在執行"); }
+}
+if (UI) addEventListener("DOMContentLoaded", () => {
+  const back = document.createElement("a");
+  back.href = UI.back; back.textContent = "← 回總覽";
+  back.style.cssText = "position:fixed;right:14px;bottom:10px;z-index:50;background:#2a2e34;border:1px solid #4a505a;border-radius:6px;padding:4px 10px;color:#e8e8e8;text-decoration:none";
+  document.body.append(back);
+});
 const TAGS = [["gaze", "視線", "g"], ["expression", "表情", "x"], ["posture", "姿態", "p"], ["contact", "接觸", "t"]];
 const LABELS = "ABCDEFGH";
 const KEY = "vpp-annotate:" + DATA.id + ":" + DATA.stamp;
@@ -269,6 +290,7 @@ function handles(mode, action) {
   });
 }
 function saveHint() {
+  if (UI) { $("saveHint").textContent = "儲存會直接寫到上面的位置，不用選檔案。"; return; }
   const picker = !!window.showSaveFilePicker;
   $("saveHint").textContent = !picker ? "這個瀏覽器不能直接寫檔，儲存時會下載檔案，請自行移到上面的位置。"
     : saveHandle ? `已記住檔案 ${saveHandle.name}，儲存時直接覆寫，不會再問位置。`
@@ -288,6 +310,7 @@ async function save() {
   const errors = problems().filter((p) => p[0] === "err");
   if (errors.length) return flash("還不能存：" + errors[0][1]);
   const text = toYaml();
+  if (UI) return saveToUi(text);
   try {
     if (!saveHandle && window.showSaveFilePicker) {
       const kept = await handles("readonly", (store) => store.get(HANDLE_KEY));
@@ -427,7 +450,7 @@ function tick() {
 }
 
 // ---- wiring ----
-v.src = DATA.video;
+v.src = UI ? UI.video : DATA.video;
 $("dur").textContent = DATA.duration.toFixed(2);
 for (let k = 1; k <= LABELS.length; k++) $("chars").append(el("option", { textContent: k, value: k }));
 $("chars").value = state.characters;
