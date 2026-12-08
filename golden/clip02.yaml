@@ -22,7 +22,7 @@ beats:
     end: 22.917
     initiator: A
     tags: [gaze]
-    note: "A緩緩搖頭"
+    note: "A坐在床邊，沒有明顯動作"
   - start: 22.917
     end: 26.292
     initiator: B

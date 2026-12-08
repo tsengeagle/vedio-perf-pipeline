@@ -41,10 +41,11 @@ def beat(value, present=BOTH):
 
 def test_the_answer_may_only_name_the_people_present_and_frames_that_were_shown():
     model = people.answer_model(["A"], list(FRAMES))
-    model.model_validate(answer(entry("A", True)))
+    posed = lambda e: {**e, "start_pose": "站著", "end_pose": "站著"}  # noqa: E731
+    model.model_validate(answer(posed(entry("A", True))))
     for bad in (entry("B", True), entry("A", True, start="F0009")):
         with pytest.raises(ValidationError):
-            model.model_validate(answer(bad))
+            model.model_validate(answer(posed(bad)))
 
 
 def test_whoever_starts_first_is_the_initiator_and_the_beat_spans_all_movement():
@@ -107,9 +108,9 @@ def test_with_a_confirmed_cast_each_segment_is_asked_about_each_person(three_sho
 
     obs = load(run_dir, "observation.json")
     in_second = [b for b in obs["beats"] if b["shot"] == 2]
-    assert in_second and all(b["initiator"] == "A" and b["desc"] == "A：A acts；B：B acts" for b in in_second)
+    assert in_second and all(b["initiator"] == "A" and b["desc"] == "A：〔坐著→站著〕A acts；B：〔坐著〕B acts" for b in in_second)
     record = load(run_dir, "segments/s0001.json")
-    assert record["people"]["people"][0]["who"] == "B" and record["observation"]["beats"][0]["desc"] == "B：B acts"
+    assert record["people"]["people"][0]["who"] == "B" and record["observation"]["beats"][0]["desc"] == "B：〔坐著→站著〕B acts"
 
 
 def test_per_person_observation_is_off_unless_asked_for_and_then_gets_its_own_run(server):
@@ -144,3 +145,20 @@ def test_a_person_said_to_move_from_a_state_to_the_same_state_is_holding_still()
              "contact": "", "camera": "", "setting": ""}
     beat = people.to_observation(value, frames, [{"id": "A", "position": ""}], [{"id": "A", "desc": "old"}]).beats[0]
     assert beat.movers == [] and beat.initiator is None and beat.desc.startswith("A：維持蹲伏")
+
+
+def test_posture_is_a_choice_and_is_shown_in_front_of_the_wording():
+    frames = {"F0001": 0.0, "F0002": 0.5}
+    model = people.answer_model(["A"], list(frames))
+    entry = {"who": "A", "start_pose": "仰躺", "end_pose": "坐著", "moves": True, "desc": "起身", "start_frame": "F0001",
+             "end_frame": "F0002", "end_state": "坐在床邊"}
+    answer = {"people": [entry], "contact": "", "camera": "", "setting": ""}
+    assert model.model_validate(answer).people[0].start_pose == "仰躺"
+    with pytest.raises(ValidationError):
+        model.model_validate({**answer, "people": [{**entry, "start_pose": "倒立"}]})
+    present, cast_ = [{"id": "A", "position": ""}], [{"id": "A", "desc": "old"}]
+    assert people.to_observation(answer, frames, present, cast_).beats[0].desc == "A：〔仰躺→坐著〕起身"
+    same = {**answer, "people": [{**entry, "end_pose": "仰躺"}]}
+    assert people.to_observation(same, frames, present, cast_).beats[0].desc == "A：〔仰躺〕起身"
+    unseen = {**answer, "people": [{**entry, "start_pose": "看不出來", "end_pose": "看不出來"}]}
+    assert people.to_observation(unseen, frames, present, cast_).beats[0].desc == "A：起身"
