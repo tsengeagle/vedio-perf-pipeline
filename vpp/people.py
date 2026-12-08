@@ -49,10 +49,10 @@ def roster_text(rules: str, present: list[dict], characters: list[dict]) -> str:
 
 
 def to_observation(value: dict, frames: dict[str, float], present: list[dict], characters: list[dict]) -> Observation:
-    """One beat for the window, in the shape the rest of the pipeline reads.
+    """One beat for the segment, in the shape the rest of the pipeline reads.
 
-    A window in which nobody moves still gives a beat: a held pose is part of the performance, and
-    neighbouring windows that say the same are merged into one long beat later.
+    A segment in which nobody moves still gives a beat: a held pose is part of the performance, and
+    neighbouring segments that say the same are merged into one long beat later.
     """
     ids = list(frames)
     order = {fid: i for i, fid in enumerate(ids)}

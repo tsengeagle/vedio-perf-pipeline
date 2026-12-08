@@ -91,7 +91,7 @@ def test_someone_seen_once_in_the_background_is_not_a_lead():
 
 
 @needs_ffmpeg
-def test_scan_runs_once_per_shot_and_tells_each_window_who_is_there(three_shots, server, tmp_path):  # noqa: F811
+def test_scan_runs_once_per_shot_and_tells_each_segment_who_is_there(three_shots, server, tmp_path):  # noqa: F811
     def shot(people):
         return lambda req: reply(json.dumps({"count": len(people), "people": [
             {"appearance": a, "position": p, "frame": req["frame_ids"][0], "who": w} for a, p, w in people]}))
@@ -121,7 +121,7 @@ def test_scan_runs_once_per_shot_and_tells_each_window_who_is_there(three_shots,
     assert "已由前一個步驟確認" in in_shot(1) and "使用新的代號" not in in_shot(1)
     assert "- A（前景，畫面右側）" in in_shot(1) and "- B（" not in in_shot(1)
     assert "- B（前景，畫面左側）" in in_shot(2) and "- A（背景，畫面右側）" in in_shot(2)
-    # The helmeted background figure is not a lead: no window is told about him.
+    # The helmeted background figure is not a lead: no segment is told about him.
     assert "- B（前景）" in in_shot(3) and "C" not in in_shot(3).split("### 這個鏡頭中的人")[1].split("###")[0]
     obs = load(run_dir, "observation.json")
     # The fake observer reports "red shirt"/"blue shirt"; a scanned cast is not overwritten by it.
@@ -141,11 +141,11 @@ def test_a_run_with_the_scan_does_not_share_a_directory_with_one_without(three_s
     a, _ = go(three_shots, plain, tmp_path)
     assert all(r["kind"] == "observe" for r in server.requests) and not (a / "cast.json").exists()
     b, _ = go(three_shots, scanning, tmp_path)
-    assert a != b  # ... the run directory does, because the windows are told different things
+    assert a != b  # ... the run directory does, because the segments are told different things
 
 
 @needs_ffmpeg
-def test_a_shot_whose_scan_fails_leaves_the_windows_without_a_presence_list(three_shots, server, tmp_path):  # noqa: F811
+def test_a_shot_whose_scan_fails_leaves_the_segments_without_a_presence_list(three_shots, server, tmp_path):  # noqa: F811
     good = lambda req: reply(json.dumps({"count": 1, "people": [  # noqa: E731
         {"appearance": "年輕，黑色短髮", "position": "前景", "frame": req["frame_ids"][0], "who": cast.NEW}]}))
     bad = lambda req: reply("not json")  # noqa: E731
@@ -226,7 +226,7 @@ def test_with_review_on_the_run_stops_after_the_scan_and_goes_on_with_what_the_p
     assert load(run_dir, "cast.json")["source"] == "model"  # what the model said is kept as it was
     assert page_data(run_dir)["saved"] is True and all(s["ok"] for s in page_data(run_dir)["present"])
 
-    # Unchanged review: everything is reused. Changed review: the windows are asked again.
+    # Unchanged review: everything is reused. Changed review: the segments are asked again.
     calls = len(server.requests)
     go(three_shots, cfg, tmp_path)
     assert len(server.requests) == calls

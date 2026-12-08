@@ -69,8 +69,8 @@ flowchart TD
     V --> AU[音訊時間軸 audio_timeline.json]
     SC --> PL[規劃 plan.json]
     V -->|two_pass 粗掃| PL
-    PL --> W[依影格上限切成 windows]
-    W -->|影格 + 音訊 + 剪接點 + 前段狀態| O[VLM 觀察 windows/wNNNN.json]
+    PL --> W[依影格上限切成 segments]
+    W -->|影格 + 音訊 + 剪接點 + 前段狀態| O[VLM 觀察 segments/sNNNN.json]
     V --> SA[聲音活動 sound_activity.json]
     AU --> O
     SA --> O
@@ -171,10 +171,10 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 | `response_format: json_schema` 在 Ollama 的相容性 | 中；不支援時整批 FAILED | `vpp doctor` 的 model test |
 | Ollama 的 context 長度 | 中；據我所知 OpenAI 相容端點無法在請求中設定 `num_ctx`，超量會被靜默截斷，**此點未查證** | 比較 8 張與 16 張影格的結果品質 |
 | `audio.py` 的轉錄品質 | 中；第一次實跑（217 秒的日語素材）語音偵測判定整支沒有語音，逐字稿為空，所以轉錄出來的文字品質仍未驗證。關掉語音偵測時 Whisper 會對非語音的聲音產生重複字串之類的幻覺，所以預設保持開啟 | 用確定有清楚對白的短片跑一次（Tears of Steel 為英語，設 `audio.language: en`） |
-| `beats.unit: phase` 的效果 | 中；實跑一次，103 筆逐段記錄合併為 38 個 beat、38 次改寫全部 OK，但合併得對不對、`similarity` 0.5 是否合適都沒有量過 | golden set 的 beat 精確率與召回率，比較 `window` 與 `phase` |
+| `beats.unit: phase` 的效果 | 中；實跑一次，103 筆逐段記錄合併為 38 個 beat、38 次改寫全部 OK，但合併得對不對、`similarity` 0.5 是否合適都沒有量過 | golden set 的 beat 精確率與召回率，比較 `segment` 與 `phase` |
 | `two_pass` 與長片 | 中；真實模型只跑過 35.5 秒的 `fixed` | 跑 clip03（整支 Tears of Steel） |
 | 靜音門檻 -35 dB | 低；有配樂或環境音的影片可能整段判為有聲音 | 看 `sound_activity.json` 是否合理 |
-| 截斷後切半重試的實際效果 | 低；邏輯已測，clip02 沒有觸發 | 看 `windows_split` 與切半區間的描述是否連貫 |
+| 截斷後切半重試的實際效果 | 低；邏輯已測，clip02 沒有觸發 | 看 `segments_split` 與切半區間的描述是否連貫 |
 | 重試時告知原因 | 低；真實模型只在生成卡階段觸發過 | 觀察與審查階段出現 INVALID 時看重試是否修正 |
 | 標註頁以 `file://` 開啟時的存檔對話框 | 低；只透過本機 HTTP 伺服器在 Chrome 實測過，失敗時會退回下載 | 實際標註時確認 |
 | 提示詞品質 | 未知 | golden set 加人工覆核 |
@@ -189,7 +189,7 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 - 一致性審查與短文超過 40 個 beat 會分段；跨段的矛盾審查抓不到。
 - G2 只檢查覆蓋率，不檢查兩個角色的描述粒度是否對等。
 - `phase` 的分組只看相鄰描述的文字重疊，不看畫面。模型換一種說法描述同一個動作會被切開，兩個不同動作用了相近的句子會被併在一起。
-- 合併後的描述與氣氛由文字模型改寫，可能漏掉或扭曲原本的內容；`observation.json` 的 `window_beats` 保留了合併前的記錄供查對。
+- 合併後的描述與氣氛由文字模型改寫，可能漏掉或扭曲原本的內容；`observation.json` 的 `segment_beats` 保留了合併前的記錄供查對。
 - 語音轉錄只處理說話。呼吸、嘆息、笑聲等非語言的聲音不會被轉出來，沒有語者分離，對話不標示是誰說的。
 - G4、G5 依賴模型審查，審查模型本身可能漏報。
 - `review.frames` 讓審查模型對照證據影格。在 clip02（13 個 beat、36 張影格）以 `google/gemma-4-e4b` 連跑三次，一次指出 2 項與畫面不符（人工核對屬實），另兩次 0 項；已知的錯誤描述（沒人碰的果汁盒被寫成吃零食）三次都沒有被指出。它能抓到一部分錯誤，但不穩定也不完整，不能取代 golden set 與人工覆核。
@@ -286,7 +286,7 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 | 分支 | 已切回 `main`（含 PR #15）；`golden/clip02.yaml`、`golden/manifest.yaml` 仍未提交 |
 | `config.yaml`（不進版控） | 已加上 `beats.unit: "phase"`、`similarity: 0.5`、`max_seconds: 15`；`audio.enabled` 仍是 false |
 | LM Studio | 載入的是 `qwen2.5-vl-7b-instruct-abliterated`（context 16384、parallel 1）。2026-12-08 新下載了 `qwen3-vl-8b-instruct-abliterated` 與 `opengvlab_internvl3_5-14b`，共約 15.5 GB |
-| 長片的執行目錄 | `C:\Users\tsengeagle\Videos\my-test\sspd-095-ub-part1_output\run-d5dbf3bd0491\` 已用 phase 模式重寫（103 筆逐段記錄 → 38 個 beat）；合併前的結果備份在上一層的 `window_unit_backup\`。生成卡還是舊的，要加 `--full` 重跑 |
+| 長片的執行目錄 | `C:\Users\tsengeagle\Videos\my-test\sspd-095-ub-part1_output\run-d5dbf3bd0491\` 已用 phase 模式重寫（103 筆逐段記錄 → 38 個 beat）；合併前的結果備份在上一層的 `segment_unit_backup\`。生成卡還是舊的，要加 `--full` 重跑 |
 | 該片的剪接點 | 門檻 0.3 偵測到 0 個；0.2 有 3 個候選（22.96、54.26、118.20 秒），**未經人工確認**。確認方式：`vpp annotate <影片> --threshold 0.2`。改 `scene_threshold` 會重跑整個觀察 |
 | phase 合併的效果 | 使用者尚未回饋 38 個 beat 的粒度是否合適；其中 15 個仍是單筆、約 2 秒。調 `beats.similarity` 不重跑觀察 |
 
@@ -357,7 +357,7 @@ audio:
 | 步驟 | 指令 | 看什麼 |
 |---|---|---|
 | 1 | `vpp doctor --config config.yaml` | 每一行都要 PASS；`model test` 失敗時照訊息處理 |
-| 2 | `vpp run <20–30 秒短片> --config config.yaml` | `health.json` 的 `windows_by_status` |
+| 2 | `vpp run <20–30 秒短片> --config config.yaml` | `health.json` 的 `segments_by_status` |
 | 3 | 同一指令加 `--full` | `gates.md`；觀察結果會沿用，只多跑文字階段 |
 | 4 | `audio.enabled: true` 並設定 `audio.language` 後重跑 | 報告的音訊狀態、提示中是否出現逐字稿；會開新的執行目錄 |
 | 5 | 換一支超過 5 分鐘的影片，`strategy: "two_pass"` | `plan.json` 的精讀與粗讀分布、總耗時 |
@@ -368,19 +368,19 @@ audio:
 |---|---|---|
 | `model test` 提示改用 `none` | 後端不支援結構化輸出 | 設 `llm.response_format: "none"` |
 | `model test` 顏色答錯 | 模型不支援影像，或載入了純文字版本 | 確認模型名稱 |
-| 區間全部 FAILED | 連線、逾時或後端錯誤 | 看 `windows/w0001.json` 的 `detail`；逾時就調高 `llm.timeout` |
-| `windows_split` 偏高或仍有 TRUNCATED | 每次影格太多或輸出上限太低 | `max_frames_per_call` 降到 4，或調高 `max_tokens` |
+| 區間全部 FAILED | 連線、逾時或後端錯誤 | 看 `segments/s0001.json` 的 `detail`；逾時就調高 `llm.timeout` |
+| `segments_split` 偏高或仍有 TRUNCATED | 每次影格太多或輸出上限太低 | `max_frames_per_call` 降到 4，或調高 `max_tokens` |
 | INVALID 偏多 | 模型寫不出約定的 JSON | 看檢查點的 `raw`；若是格式小錯，考慮精簡觀察格式（見 9.5） |
 | 描述只涵蓋部分影格，或 JSON 殘缺但沒有標 TRUNCATED | 後端 context 長度不足，輸入被靜默截掉 | 查 Ollama 的 context 長度設定並調高；降低影格數 |
 | `rejected_references` 偏高 | 模型編造影格 ID | 降低影格數；檢查提示中的影格標籤是否清楚 |
 | 速度極慢 | 模型退到 CPU | 確認 Ollama 使用 GPU；降低影格數與縮圖寬度 |
 | 速度極慢但 GPU 滿載，或系統記憶體被吃光、執行被中止 | 後端載入模型時 context 長度過大（LM Studio 自動載入實測為 128000、parallel 4，佔用約 20 GB） | 照 README「準備後端：啟動與載入模型」明確載入，用 `lms ps` 確認 |
 
-回報時請附：`vpp doctor` 的輸出、`health.json`、`gates.md`、`report.md`；有非 OK 的區間再附對應的 `windows/wNNNN.json`。
+回報時請附：`vpp doctor` 的輸出、`health.json`、`gates.md`、`report.md`；有非 OK 的區間再附對應的 `segments/sNNNN.json`。
 
 ### 9.2 clip02 的標註與評分（標註已完成，人工覆核待做）
 
-2026-12-08 使用者完成標註：8 個 beat、5 個剪接點，`vpp golden check golden` 通過。以它對 2026-12-07 的執行結果（`run-19a62b96a6b5`，`beats.unit` 為 `window`、13 個 beat）做了第一次評分，單次執行、單支影片，數字只能看方向：
+2026-12-08 使用者完成標註：8 個 beat、5 個剪接點，`vpp golden check golden` 通過。以它對 2026-12-07 的執行結果（`run-19a62b96a6b5`，`beats.unit` 為 `segment`、13 個 beat）做了第一次評分，單次執行、單支影片，數字只能看方向：
 
 | 指標 | 結果 | 說明 |
 |---|---|---|

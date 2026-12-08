@@ -62,3 +62,8 @@ def test_fingerprint_changes_with_mode_model_and_sampling():
 def test_fingerprint_includes_extra_inputs():
     cfg = make()
     assert fingerprint(cfg, prompt_sha="a") != fingerprint(cfg, prompt_sha="b")
+
+
+def test_the_former_name_of_the_segment_unit_is_still_accepted():
+    assert make(beats={"unit": "window"}).beats.unit == "segment"
+    assert fingerprint(make(beats={"unit": "window"})) == fingerprint(make())

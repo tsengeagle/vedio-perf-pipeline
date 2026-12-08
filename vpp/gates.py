@@ -43,7 +43,7 @@ def _g1(source: dict, health: dict) -> tuple[str, str]:
 
 
 def _g2(health: dict, observation: dict) -> tuple[str, str]:
-    bad = {k: v for k, v in health["windows_by_status"].items() if k != "OK"}
+    bad = {k: v for k, v in health["segments_by_status"].items() if k != "OK"}
     summary = ", ".join(f"{k} {v}" for k, v in sorted(bad.items()))
     if set(bad) - {"BLOCKED"}:
         return FAIL, f"有區間未完成（{summary}），重跑 vpp run 可重試"
@@ -52,7 +52,7 @@ def _g2(health: dict, observation: dict) -> tuple[str, str]:
     if not observation["beats"]:
         return FAIL, "所有區間都已分析，但沒有記錄到任何 beat"
     return PASS, (
-        f"{health['windows_total']} 個區間全部完成，覆蓋率 {health['coverage_ok']:.1%}，"
+        f"{health['segments_total']} 個區間全部完成，覆蓋率 {health['coverage_ok']:.1%}，"
         f"{len(observation['beats'])} 個 beat。本項只檢查覆蓋率，不檢查各角色的描述粒度是否相同"
     )
 

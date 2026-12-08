@@ -112,7 +112,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | 現象 | 處理 |
 |---|---|
 | 區間全部 FAILED，原因含 HTTP 400 | 後端不接受結構化輸出，設定 `llm.response_format: "none"` |
-| `health.json` 的 `windows_split` 偏高，或 INVALID 偏多 | 調低 `llm.max_frames_per_call`（例如 8），或調高 `llm.max_tokens` |
+| `health.json` 的 `segments_split` 偏高，或 INVALID 偏多 | 調低 `llm.max_frames_per_call`（例如 8），或調高 `llm.max_tokens` |
 | 剪接點誤判多 / 漏判多 | 調高 / 調低 `sampling.scene_threshold` |
 | 速度極慢，或系統記憶體被吃光 | 後端載入模型時的 context 長度過大；見「準備後端：啟動與載入模型」 |
 | 找不到 faster-whisper | `pip install -e ".[audio]"`，或設定 `audio.enabled: false` |
@@ -173,7 +173,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `audio.model_size` / `device` / `compute_type` | `large-v3-turbo` / `cpu` / `int8` | faster-whisper 參數 |
 | `audio.language` | 自動偵測 | 例如 `ja`、`zh`、`en` |
 | `audio.min_pause_seconds` | 1.0 | 超過此長度的無語音標為停頓 |
-| `beats.unit` | `window` | beat 的單位。`window`：每個觀察區間一個 beat；`phase`：同一鏡頭內描述相近的相鄰區間合併成一個 beat，再由模型改寫成一段描述並加上氣氛 |
+| `beats.unit` | `segment` | beat 的單位。`segment`：每個觀察區間一個 beat；`phase`：同一鏡頭內描述相近的相鄰區間合併成一個 beat，再由模型改寫成一段描述並加上氣氛 |
 | `beats.similarity` | 0.5 | `phase` 時，相鄰兩段描述的文字重疊比例達到這個值才算同一階段（0–1）；調高切得較細 |
 | `beats.max_seconds` | 15 | `phase` 時單一 beat 的長度上限，同一動作持續更久會被切開 |
 | `cast.scan` | `true` | 觀察之前先逐鏡頭認一次人，定出全片的角色與每個鏡頭在場的人，觀察時直接告知，不再由每個區間各自判斷。每個鏡頭多一次模型呼叫 |
@@ -203,7 +203,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 |---|---|
 | `gates.md` / `gates.json` | G1–G7 判定、交付項目、DoD |
 | `report.md` | 來源資訊、執行狀態、未完成區間、每個 beat 的描述與原片關鍵幀 |
-| `observation.json` | 角色、場景、剪接點、beat（秒）；可直接交給 `vpp eval score --pred`。`beats.unit: phase` 時另含 `window_beats`（合併前的逐段記錄），每個 beat 的 `sources` 指回它們；有語音轉錄時每個 beat 有 `dialogue` |
+| `observation.json` | 角色、場景、剪接點、beat（秒）；可直接交給 `vpp eval score --pred`。`beats.unit: phase` 時另含 `segment_beats`（合併前的逐段記錄），每個 beat 的 `sources` 指回它們；有語音轉錄時每個 beat 有 `dialogue` |
 | `health.json` | 區間狀態統計、成功覆蓋率、重試次數、被拒絕的引用數、耗時與 token |
 | `keyframes/*.png` | 原解析度證據幀，檔名含影格 ID 與時間碼 |
 | `narrative.md` | 完整表演短文 |
@@ -213,7 +213,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `source.json`、`shots.json`、`plan.json`、`audio_timeline.json`、`sound_activity.json`、`review.json` | 各階段的中間結果 |
 | `cast.json`、`cast/sNNNN.json`、`cast/sNNNN/*.jpg`、`cast/bNNNN.json` | 角色掃描的結果（模型原本的回答）、每個鏡頭的檢查點與取樣影格、各影格的方框 |
 | `cast_review.html`、`cast_review.json` | 角色覆核頁，以及人確認後的角色與各鏡頭在場的人 |
-| `windows/wNNNN.json`、`phases/pNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
+| `segments/sNNNN.json`、`phases/pNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
 
 ## 狀態
 

@@ -182,7 +182,7 @@ def test_missing_or_corrupt_keyframe_fails_g3(clip, server, tmp_path):  # noqa: 
     assert status(run_dir)[0]["G3"] == "FAIL"
 
 
-def test_blocked_window_blocks_g2_and_other_failures_fail_it(clip, server, tmp_path):  # noqa: F811
+def test_blocked_segment_blocks_g2_and_other_failures_fail_it(clip, server, tmp_path):  # noqa: F811
     server.script = [lambda req: reply("", finish="content_filter")]
     run_dir, _ = go(clip, make_cfg(server), tmp_path)
     assert status(run_dir)[0]["G2"] == "BLOCKED"

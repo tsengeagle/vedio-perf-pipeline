@@ -45,7 +45,7 @@ def test_detect_cuts_finds_hard_cuts_and_nothing_in_a_single_shot(three_shots, t
     assert media.detect_cuts(three_shots, 0.3, min_gap=3.0) == pytest.approx([2.0], abs=0.11)
 
 
-def test_detected_cuts_bound_the_windows_so_no_beat_spans_two_shots(three_shots, server, tmp_path):
+def test_detected_cuts_bound_the_segments_so_no_beat_spans_two_shots(three_shots, server, tmp_path):
     cfg = make_cfg(server)  # one 6-second chunk with a 4-frame budget would otherwise span both cuts
     run_dir, _ = go(three_shots, cfg, tmp_path)
     obs = load(run_dir, "observation.json")
@@ -53,13 +53,13 @@ def test_detected_cuts_bound_the_windows_so_no_beat_spans_two_shots(three_shots,
     assert cuts == pytest.approx([2.0, 4.0], abs=0.11)
     assert obs["shots_source"] == "ffmpeg scene score > 0.3" and obs["model_shots"] == []
     assert load(run_dir, "shots.json")["threshold"] == 0.3
-    # One request per shot: every window starts and ends on a shot boundary.
-    windows = [load(run_dir, f"windows/w{n:04d}.json") for n in (1, 2, 3)]
-    assert [(w["start"], w["end"]) for w in windows] == [(0.0, cuts[0]), (cuts[0], cuts[1]), (cuts[1], 6.0)]
+    # One request per shot: every segment starts and ends on a shot boundary.
+    segments = [load(run_dir, f"segments/s{n:04d}.json") for n in (1, 2, 3)]
+    assert [(w["start"], w["end"]) for w in segments] == [(0.0, cuts[0]), (cuts[0], cuts[1]), (cuts[1], 6.0)]
     assert len(server.requests) == 3
-    for w in windows:
+    for w in segments:
         assert all(w["start"] <= t < w["end"] for t in w["frames"].values())
-    # Nothing is left to tell the model about: no cut lies inside a window.
+    # Nothing is left to tell the model about: no cut lies inside a segment.
     assert all("已偵測到的剪接點" not in r["user_text"] for r in server.requests)
     assert [b["shot"] for b in obs["beats"]] == [1, 2, 3]
     assert not any(b["start"] < cut < b["end"] for b in obs["beats"] for cut in cuts)

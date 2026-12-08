@@ -31,12 +31,12 @@ from .timeline import build_timeline, slice_timeline, sound_activity
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
 Transcriber = Callable[[Path, object], list]
-# Part of the run fingerprint: a change to how windows are laid out must not reuse an older plan.
+# Part of the run fingerprint: a change to how segments are laid out must not reuse an older plan.
 PLANNER = "per-shot"
 
 
 @dataclass
-class Window:
+class Segment:
     n: int
     interval: Interval
     fps: float
@@ -63,19 +63,19 @@ def load_prompts(mode: str) -> dict[str, str]:
     return prompts
 
 
-def build_windows(plan: list[Interval], cfg: PipelineConfig) -> list[Window]:
+def build_segments(plan: list[Interval], cfg: PipelineConfig) -> list[Segment]:
     """Split the plan into requests that fit the frame budget. Frame IDs are global and stable."""
     budget = cfg.llm.max_frames_per_call
-    windows: list[Window] = []
+    segments: list[Segment] = []
     counter = 1
     for iv in plan:
         fps = cfg.sampling.fine_fps if iv.tier == "fine" else cfg.sampling.coarse_fps
         overlap = min(round(cfg.sampling.overlap_seconds * fps), budget - 1)
         for part in split_by_frame_budget(iv, fps, budget, overlap):
             stamps = frame_timestamps(part.start, part.end, fps)
-            windows.append(Window(len(windows) + 1, part, fps, index_frames(stamps, counter)))
+            segments.append(Segment(len(segments) + 1, part, fps, index_frames(stamps, counter)))
             counter += len(stamps)
-    return windows
+    return segments
 
 
 MAX_FEEDBACK_ANSWER = 6000
@@ -140,7 +140,7 @@ ROSTER_LABELS = "ABCDEFGH"
 
 def extend_roster(roster: list[dict], reported: list[dict]) -> list[dict]:
     """Add characters whose label is new. A known label keeps its first description, so the
-    roster stays the same for every later window even when the model rewords it."""
+    roster stays the same for every later segment even when the model rewords it."""
     known = {c["id"].strip().upper() for c in roster}
     merged = list(roster)
     for character in reported:
@@ -157,7 +157,7 @@ def next_label(roster: list[dict]) -> Optional[str]:
 
 
 def _merge_halves(first: Observation, second: Observation, shared: str) -> Observation:
-    """Join two half-window observations that overlap by one frame."""
+    """Join two half-segment observations that overlap by one frame."""
     starts = {b.start_frame.strip().upper() for b in first.beats}
     later = [
         b for b in second.beats
@@ -207,6 +207,19 @@ def _observe(cfg, system: str, make_text, frames: dict[str, float], paths: dict,
 
 def _read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def _adopt_former_names(run_dir: Path) -> None:
+    """A run made before segments got their name keeps its checkpoints: move them to where they are read now."""
+    old, new = run_dir / "windows", run_dir / "segments"
+    if old.is_dir() and not new.exists():
+        old.rename(new)
+        for path in new.glob("w[0-9]*.json"):
+            path.rename(path.with_name("s" + path.name[1:]))
+    frames = run_dir / "frames"
+    for path in frames.glob("w[0-9]*") if frames.is_dir() else []:
+        if not (frames / ("s" + path.name[1:])).exists():
+            path.rename(frames / ("s" + path.name[1:]))
 
 
 def _labels(frames: dict[str, float], paths: dict[str, Path]) -> list[tuple[str, Path]]:
@@ -292,15 +305,15 @@ def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff, c
 
 
 def _user_text(
-    window: Window, frames: dict[str, float], cuts, characters: list[dict], previous: str,
+    segment: Segment, frames: dict[str, float], cuts, characters: list[dict], previous: str,
     timeline, sounds, audio_status: str, present: Optional[list[dict]] = None, settled: bool = False,
 ) -> str:
     """`settled` means the cast came from the cast scan and may not grow; `present` is who that scan
-    found in this window's shot (None when it could not tell)."""
-    iv = window.interval
+    found in this segment's shot (None when it could not tell)."""
+    iv = segment.interval
     stamps = list(frames.values())
-    if stamps and len(frames) < len(window.frames):  # a half of a split window
-        iv = Interval(max(iv.start, stamps[0]), min(iv.end, round(stamps[-1] + 1.0 / window.fps, 3)), iv.reason, iv.tier)
+    if stamps and len(frames) < len(segment.frames):  # a half of a split segment
+        iv = Interval(max(iv.start, stamps[0]), min(iv.end, round(stamps[-1] + 1.0 / segment.fps, 3)), iv.reason, iv.tier)
     lines = [f"## 分析區間：{iv.start:.2f}s 至 {iv.end:.2f}s"]
     if iv.reason:
         lines.append(f"定位原因：{iv.reason}")
@@ -359,13 +372,14 @@ def run(
     fp = fingerprint(cfg, **extra)
     out_root = Path(out_root) if out_root else video.parent / f"{video.stem}_output"
     run_dir = store.open_run(out_root, fp, {"video": video.name, "video_sha256": video_sha})
+    _adopt_former_names(run_dir)
     log(f"[init] {video.name} {info.duration:.2f}s -> {run_dir}")
 
     stats = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
     timeline, sounds, audio_status = _audio_timeline(video, info, cfg, run_dir, transcriber)
     detected = _detected_cuts(video, cfg, run_dir)
     plan = _plan(video, info, cfg, prompts, run_dir, stats, log, backoff, detected)
-    windows = build_windows(plan, cfg)
+    segments = build_segments(plan, cfg)
 
     records: list[dict] = []
     characters: list[dict] = []
@@ -394,7 +408,7 @@ def run(
             scanned = cast.apply_review(scanned, review)
         characters = cast.leads(scanned["characters"])
     settled = bool(characters) and scanned is not None
-    # Windows are told the cast, so a window answered under another cast (the review was changed) is asked again.
+    # Segments are told the cast, so a segment answered under another cast (the review was changed) is asked again.
     told = hashlib.sha256(json.dumps(
         [characters, [s["present"] for s in scanned["shots"]]], sort_keys=True).encode("utf-8")).hexdigest()[:12] if settled else None
 
@@ -404,23 +418,23 @@ def run(
         shot = next((s for s in scanned["shots"] if s["start"] - 1e-6 <= start < s["end"] - 1e-6), None)
         return shot["present"] if shot else None
 
-    for window in windows:
-        iv = window.interval
-        cache = run_dir / "windows" / f"w{window.n:04d}.json"
+    for segment in segments:
+        iv = segment.interval
+        cache = run_dir / "segments" / f"s{segment.n:04d}.json"
         record = _read_json(cache)
         if record is None or record["status"] != llm.OK or record.get("cast") != told:
-            log(f"[observe] {window.n}/{len(windows)} {iv.start:.1f}s-{iv.end:.1f}s ({iv.tier})")
+            log(f"[observe] {segment.n}/{len(segments)} {iv.start:.1f}s-{iv.end:.1f}s ({iv.tier})")
             paths = media.extract_frames(
-                video, run_dir / "frames" / f"w{window.n:04d}", window.frames, cfg.sampling.vlm_image_max_width
+                video, run_dir / "frames" / f"s{segment.n:04d}", segment.frames, cfg.sampling.vlm_image_max_width
             )
-            frames = {fid: window.frames[fid] for fid in paths}
+            frames = {fid: segment.frames[fid] for fid in paths}
             make_text = lambda part, prev: _user_text(  # noqa: E731
-                window, part, detected, characters, prev, timeline, sounds, audio_status,
-                present_in(window.interval.start), settled)
+                segment, part, detected, characters, prev, timeline, sounds, audio_status,
+                present_in(segment.interval.start), settled)
             call_started = time.perf_counter()  # monotonic() ticks every ~16 ms on Windows
             here = [p for p in present_in(iv.start) or [] if p["id"] in {c["id"] for c in characters}]
             if cfg.observe.per_person and here and frames:
-                header = _user_text(window, frames, detected, [], previous, timeline, sounds, audio_status)
+                header = _user_text(segment, frames, detected, [], previous, timeline, sounds, audio_status)
                 answer = people.observe(cfg.llm, prompts["people"], header, frames, _labels(frames, paths), here,
                                         characters, ask_json, backoff)
             else:
@@ -429,7 +443,7 @@ def run(
             for key in ("prompt_tokens", "completion_tokens"):
                 stats[key] += answer["usage"][key]
             record = {
-                "n": window.n, "start": iv.start, "end": iv.end, "tier": iv.tier, "fps": window.fps,
+                "n": segment.n, "start": iv.start, "end": iv.end, "tier": iv.tier, "fps": segment.fps,
                 "status": answer["status"], "detail": answer["detail"], "attempts": answer["attempts"],
                 "splits": answer["splits"], "elapsed": round(time.perf_counter() - call_started, 4),
                 "frames": frames, "raw": answer["raw"], "cast": told, "people": answer.get("people"),
@@ -438,7 +452,7 @@ def run(
             store.write_json(cache, record)
         records.append(record)
         if record["status"] == llm.OK:
-            if not settled:  # a scanned cast is final; what a window says about it is not taken over
+            if not settled:  # a scanned cast is final; what a segment says about it is not taken over
                 characters = extend_roster(characters, record["observation"]["characters"])
             previous = record["observation"]["summary"] or previous
             setting = setting or record["observation"].get("setting", "")
@@ -464,11 +478,11 @@ def run(
     for beat in beats:
         beat["shot"] = 1 + sum(cut <= beat["start"] + 1e-6 for cut in shots)
 
-    window_beats, phase_stats = beats, None
+    segment_beats, phase_stats = beats, None
     if cfg.beats.unit == "phase" and beats:
         system = (PROMPT_DIR / "merge.md").read_text(encoding="utf-8").strip()
         beats, phase_stats = phases.consolidate(
-            run_dir, cfg.llm, system, (PROMPT_DIR / "merge_people.md").read_text(encoding="utf-8").strip(), window_beats, characters, setting, timeline,
+            run_dir, cfg.llm, system, (PROMPT_DIR / "merge_people.md").read_text(encoding="utf-8").strip(), segment_beats, characters, setting, timeline,
             cfg.beats.similarity, cfg.beats.max_seconds, ask_json, log, backoff)
         stats["llm_calls"] += phase_stats["calls"]
         for key in ("prompt_tokens", "completion_tokens"):
@@ -495,9 +509,9 @@ def run(
     if scanned is not None:
         observation["cast"] = scanned
     if phase_stats is not None:
-        # Kept so every phase can be traced back to what the model wrote for each window.
-        observation["window_beats"] = [
-            {k: b[k] for k in ("start", "end", "initiator", "tags", "desc", "window", "shot")} for b in window_beats
+        # Kept so every phase can be traced back to what the model wrote for each segment.
+        observation["segment_beats"] = [
+            {k: b[k] for k in ("start", "end", "initiator", "tags", "desc", "segment", "shot")} for b in segment_beats
         ]
     by_status: dict[str, int] = {}
     for record in records:
@@ -506,21 +520,21 @@ def run(
     uncovered = sum(e - s for s, e in coverage_gaps(ok, info.duration))
     elapsed = time.monotonic() - started
     health = {
-        "windows_total": len(records),
-        "windows_by_status": by_status,
+        "segments_total": len(records),
+        "segments_by_status": by_status,
         "complete": by_status.get(llm.OK, 0) == len(records),
         "coverage_ok": max(0.0, 1.0 - uncovered / info.duration),
         "fine_seconds": sum(iv.end - iv.start for iv in plan if iv.tier == "fine"),
         "coarse_seconds": sum(iv.end - iv.start for iv in plan if iv.tier == "coarse"),
         "answer_retries": sum(r["attempts"] - r.get("splits", 1) - (r.get("splits", 1) > 1) for r in records),
-        "windows_split": sum(r.get("splits", 1) > 1 for r in records),
-        # Model time summed over all windows, including ones finished in earlier invocations.
+        "segments_split": sum(r.get("splits", 1) > 1 for r in records),
+        # Model time summed over all segments, including ones finished in earlier invocations.
         "model_seconds": round(sum(r.get("elapsed", 0.0) for r in records), 4),
         "rejected_references": rejected,
         "beats": len(beats),
         "beat_unit": cfg.beats.unit,
-        "window_beats": len(window_beats),
-        # A phase whose rewrite failed is described in its first window beat's words.
+        "segment_beats": len(segment_beats),
+        # A phase whose rewrite failed is described in its first segment beat's words.
         "phase_rewrites_by_status": phase_stats["by_status"] if phase_stats else {},
         "cast_shots_by_status": cast_stats["by_status"] if cast_stats else {},
         "cast_source": scanned["source"] if scanned else None,
@@ -541,7 +555,7 @@ def run(
     store.write_json(run_dir / "observation.json", observation)
     store.write_json(run_dir / "health.json", health)
     store.write_text(run_dir / "report.md", report.render(source, health, observation, records))
-    log(f"[done] {health['beats']} beats, windows {by_status}, report: {run_dir / 'report.md'}")
+    log(f"[done] {health['beats']} beats, segments {by_status}, report: {run_dir / 'report.md'}")
     return run_dir, health
 
 

@@ -1,4 +1,4 @@
-"""Turn per-window observations (frame IDs) into one timeline (seconds). Pure functions."""
+"""Turn per-segment observations (frame IDs) into one timeline (seconds). Pure functions."""
 from __future__ import annotations
 
 from .keyframes import resolve_keyframes
@@ -13,12 +13,12 @@ def _norm(fid) -> str:
 
 
 def resolve_observation(
-    obs: Observation, frames: dict[str, float], fps: float, window: int, limit: float | None = None
+    obs: Observation, frames: dict[str, float], fps: float, segment: int, limit: float | None = None
 ) -> dict:
     """Map frame IDs to times. Anything referencing a frame the model was not shown is rejected.
 
-    `limit` is where the window ends. A one-frame beat lasts one sampling step, but never past it:
-    the window may stop at a cut, and the beat belongs to the shot the model saw.
+    `limit` is where the segment ends. A one-frame beat lasts one sampling step, but never past it:
+    the segment may stop at a cut, and the beat belongs to the shot the model saw.
     """
     beats, rejected = [], []
     for beat in obs.beats:
@@ -45,8 +45,8 @@ def resolve_observation(
             "tags": beat.tags,
             "desc": beat.desc,
             "camera": beat.camera,
-            "window": window,
-            "window_end": max(frames.values()),
+            "segment": segment,
+            "segment_end": max(frames.values()),
             "keyframes": [
                 {"frame": k.frame, "time": k.time, "role": k.role, "desc": k.desc} for k in keyframes
             ],
@@ -61,16 +61,16 @@ def resolve_observation(
 
 
 def merge_beats(beats: list[dict]) -> list[dict]:
-    """Drop a beat re-reported by a later window.
+    """Drop a beat re-reported by a later segment.
 
-    Only a beat that starts inside the earlier window's time span can be a repeat;
+    Only a beat that starts inside the earlier segment's time span can be a repeat;
     beats on either side of a boundary without overlap are always kept.
     """
     kept: list[dict] = []
-    for beat in sorted(beats, key=lambda b: (b["start"], b["window"])):
+    for beat in sorted(beats, key=lambda b: (b["start"], b["segment"])):
         duplicate = any(
-            k["window"] != beat["window"]
-            and beat["start"] <= k.get("window_end", beat["start"])
+            k["segment"] != beat["segment"]
+            and beat["start"] <= k.get("segment_end", beat["start"])
             and abs(k["start"] - beat["start"]) <= BEAT_DEDUPE_SECONDS
             and (k["initiator"] == beat["initiator"] or None in (k["initiator"], beat["initiator"]))
             for k in kept

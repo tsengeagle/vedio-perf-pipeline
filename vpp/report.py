@@ -21,7 +21,7 @@ def _ranges(numbers: list[int]) -> str:
     return ", ".join(parts)
 
 
-def render(source: dict, health: dict, observation: dict, windows: list[dict]) -> str:
+def render(source: dict, health: dict, observation: dict, segments: list[dict]) -> str:
     out = [f"# 影像表演觀察報告：{source['file']}", ""]
     out += ["## 來源", "", "| 項目 | 值 |", "|---|---|"]
     fps = source["fps"]
@@ -37,19 +37,19 @@ def render(source: dict, health: dict, observation: dict, windows: list[dict]) -
         "",
     ]
     out += ["## 執行狀態", "", "| 項目 | 值 |", "|---|---|"]
-    statuses = ", ".join(f"{k} {v}" for k, v in sorted(health["windows_by_status"].items()))
+    statuses = ", ".join(f"{k} {v}" for k, v in sorted(health["segments_by_status"].items()))
     out += [
-        f"| 區間 | {health['windows_total']}（{statuses}） |",
+        f"| 區間 | {health['segments_total']}（{statuses}） |",
         f"| 成功分析覆蓋率 | {health['coverage_ok']:.1%} |",
         f"| 精讀 / 粗讀秒數 | {health['fine_seconds']:.1f}s / {health['coarse_seconds']:.1f}s |",
         f"| 被拒絕的引用 | {health['rejected_references']} |",
-        *([f"| Beat 單位 | 動作階段：{health['window_beats']} 筆逐段記錄合併為 {health['beats']} 個 beat"
+        *([f"| Beat 單位 | 動作階段：{health['segment_beats']} 筆逐段記錄合併為 {health['beats']} 個 beat"
            f"（改寫描述 {_statuses(health['phase_rewrites_by_status'])}） |"]
           if health.get("beat_unit") == "phase" else []),
         f"| 關鍵幀 | {health['keyframes_written']} 張已擷取，{health['keyframes_failed']} 張擷取失敗 |",
         "",
     ]
-    bad = [w for w in windows if w["status"] != "OK"]
+    bad = [w for w in segments if w["status"] != "OK"]
     if bad:
         out += ["## 未完成的區間", "", "| 區間 | 時間 | 狀態 | 原因 |", "|---|---|---|---|"]
         out += [

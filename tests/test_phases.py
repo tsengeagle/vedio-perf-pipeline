@@ -22,7 +22,7 @@ def server():
 def beat(start, end, shot=1, initiator=None, tags=(), frames=()):
     return {
         "start": start, "end": end, "initiator": initiator, "tags": list(tags), "desc": f"{start}", "camera": "中景",
-        "window": int(start) + 1, "window_end": end, "shot": shot,
+        "segment": int(start) + 1, "segment_end": end, "shot": shot,
         "keyframes": [{"frame": f, "time": t, "role": "before", "desc": f} for f, t in frames],
     }
 
@@ -91,14 +91,14 @@ def test_every_transcribed_line_goes_to_exactly_one_beat():
 
 
 @needs_ffmpeg
-def test_phase_unit_merges_window_beats_without_observing_again(clip, server, tmp_path):  # noqa: F811
-    by_window = make_cfg(server)
-    run_dir, health = go(clip, by_window, tmp_path)
-    assert health["beats"] == 2 and health["beat_unit"] == "window" and health["phase_rewrites_by_status"] == {}
-    assert "window_beats" not in load(run_dir, "observation.json")
+def test_phase_unit_merges_segment_beats_without_observing_again(clip, server, tmp_path):  # noqa: F811
+    by_segment = make_cfg(server)
+    run_dir, health = go(clip, by_segment, tmp_path)
+    assert health["beats"] == 2 and health["beat_unit"] == "segment" and health["phase_rewrites_by_status"] == {}
+    assert "segment_beats" not in load(run_dir, "observation.json")
 
     by_phase = make_cfg(server, beats={"unit": "phase"})
-    assert fingerprint(by_phase) == fingerprint(by_window)
+    assert fingerprint(by_phase) == fingerprint(by_segment)
     server.requests.clear()
     again, health = go(clip, by_phase, tmp_path)
     assert again == run_dir and [r["kind"] for r in server.requests] == ["merge"]
@@ -107,8 +107,8 @@ def test_phase_unit_merges_window_beats_without_observing_again(clip, server, tm
     assert "記錄 1｜0.00s–2.00s｜主動者 A" in request["user_text"] and "記錄 2｜3.00s–5.00s" in request["user_text"]
 
     obs = load(run_dir, "observation.json")
-    assert health["beats"] == 1 and health["window_beats"] == 2 and health["phase_rewrites_by_status"] == {"OK": 1}
-    assert obs["beat_unit"] == "phase" and len(obs["window_beats"]) == 2
+    assert health["beats"] == 1 and health["segment_beats"] == 2 and health["phase_rewrites_by_status"] == {"OK": 1}
+    assert obs["beat_unit"] == "phase" and len(obs["segment_beats"]) == 2
     merged = obs["beats"][0]
     assert (merged["start"], merged["end"], merged["sources"]) == (0.0, 5.0, [1, 2])
     assert (merged["desc"], merged["mood"], merged["initiator"]) == ("合併後的描述", "平靜", "A")
@@ -157,7 +157,7 @@ def test_failed_rewrite_keeps_the_group_in_its_first_members_words_and_is_tried_
 @needs_ffmpeg
 def test_similarity_threshold_decides_how_much_is_merged(clip, server, tmp_path):  # noqa: F811
     run_dir, health = go(clip, make_cfg(server, beats={"unit": "phase", "similarity": 1.0}), tmp_path)
-    assert health["beats"] == 2 and health["window_beats"] == 2
+    assert health["beats"] == 2 and health["segment_beats"] == 2
     assert [b["sources"] for b in load(run_dir, "observation.json")["beats"]] == [[1], [2]]
 
 
@@ -229,7 +229,7 @@ def test_the_initiator_of_person_by_person_records_comes_from_the_frames_not_fro
 def test_person_by_person_records_are_handed_to_the_merge_one_person_at_a_time():
     def record(n, start, a, b):
         entries = [{"who": "B", "moves": True, "desc": b}, {"who": "A", "moves": False, "desc": a}]
-        return n, {**moving(start, start + 2, ["B"]), "window_end": start + 4, "people": entries}
+        return n, {**moving(start, start + 2, ["B"]), "segment_end": start + 4, "people": entries}
 
     request = phases._request_people([record(1, 0, "趴著", "坐起"), record(2, 2, "仍趴著", "站起")],
                                      [{"id": "A", "desc": "年輕人"}, {"id": "B", "desc": "年長者"}], "廢墟", None)
