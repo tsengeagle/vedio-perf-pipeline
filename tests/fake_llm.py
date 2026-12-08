@@ -62,7 +62,7 @@ def default_behaviour(req):
     if req["kind"] == "people":
         who = re.findall(r"^- ([A-H])（", req["user_text"].split("### 這個鏡頭中的人")[1], flags=re.M)
         return reply(json.dumps({
-            "people": [{"who": w, "moves": i == 0, "desc": f"{w} acts", "start_frame": ids[0], "end_frame": ids[-1],
+            "people": [{"who": w, "start_pose": "坐著", "end_pose": "站著" if i == 0 else "坐著", "moves": i == 0, "desc": f"{w} acts", "start_frame": ids[0], "end_frame": ids[-1],
                         "end_state": f"{w} at rest"} for i, w in enumerate(who)],
             "contact": "", "camera": "medium shot", "setting": "a room"}))
     if req["kind"] == "locate":

@@ -16,6 +16,10 @@ from . import llm
 from .schema import Observation
 
 UNREPORTED = "（模型沒有回報這個人）"
+# Posture is asked as a choice: described freely, the model writes "face down" for a man on his back and
+# "crouching" for one sitting on a bed. The last one is the way out when it cannot be seen.
+UNSEEN = "看不出來"
+POSES = ("站著", "坐著", "蹲著", "跪著", "趴著", "仰躺", "側躺", UNSEEN)
 
 
 class _Lenient(BaseModel):
@@ -27,7 +31,8 @@ def answer_model(who: list[str], frame_ids: list[str]) -> type[BaseModel]:
     frame = Literal[tuple(frame_ids)]  # type: ignore[valid-type]
     person = create_model(
         "PersonAction", __base__=_Lenient,
-        who=(label, ...), moves=(bool, ...), desc=(str, ...), start_frame=(frame, ...), end_frame=(frame, ...),
+        who=(label, ...), start_pose=(Literal[POSES], ...), end_pose=(Literal[POSES], ...),  # asked before the wording
+        moves=(bool, ...), desc=(str, ...), start_frame=(frame, ...), end_frame=(frame, ...),
         end_state=(str, ...),
     )
     return create_model("PeopleObservation", __base__=_Lenient, people=(list[person], ...),
@@ -73,6 +78,12 @@ def unchanged(desc: str) -> Optional[str]:
     return "維持" + match.group(2).strip()
 
 
+def pose_mark(person: dict) -> str:
+    """The chosen postures in front of the wording, e.g. 〔仰躺→坐著〕; nothing when they were not seen or not asked."""
+    seen = [p for p in dict.fromkeys((person.get("start_pose"), person.get("end_pose"))) if p and p != UNSEEN]
+    return f"〔{'→'.join(seen)}〕" if seen else ""
+
+
 def roster_text(rules: str, present: list[dict], characters: list[dict], places: Optional[dict] = None) -> str:
     """Who is in the shot. `places` adds where a person confirmed each of them to be, and at which moment."""
     desc = {c["id"]: c["desc"] for c in characters}
@@ -106,7 +117,7 @@ def to_observation(value: dict, frames: dict[str, float], present: list[dict], c
         desc, held = plain(person["desc"], frames), None
         if person["moves"]:
             held = unchanged(desc)
-        entries.append({"who": p["id"], "moves": person["moves"] and held is None, "desc": held or desc, "start": start,
+        entries.append({"who": p["id"], "moves": person["moves"] and held is None, "desc": pose_mark(person) + (held or desc), "start": start,
                         "end": end, "end_state": plain(person["end_state"], frames)})
     movers = sorted((e for e in entries if e["moves"]), key=lambda e: e["start"])
     first = movers[0]["start"] if movers else 0
