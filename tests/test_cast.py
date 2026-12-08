@@ -332,3 +332,32 @@ def test_the_review_page_shows_where_the_model_placed_each_character(three_shots
     assert page_data(run_dir)["marks"] == {"C0012#0": "A", "C0021#0": "x"}  # reopening shows the verdicts again
     assert [c["origin"] for c in page_data(run_dir)["characters"]] == [["B"], ["A"]]
     assert sum(r["kind"] == "locate" for r in server.requests) == 6
+
+
+YOUNG, OLD = "年輕男性，黑色短髮，穿著深色帶有菱格紋的夾克", "中年男性，灰白色長髮，留有鬍鬚，穿著深色格紋外套"
+
+
+def test_a_label_given_to_two_people_stays_with_the_one_described_like_that_character():
+    # What the model does on clip02: both people of the shot are described correctly and both are called A.
+    roster = [{"id": "A", "desc": YOUNG}]
+    present, _ = cast.absorb(roster, 2, [person(OLD, "A", "前景"), person(YOUNG, "A", "背景")], FRAMES)
+    assert [(p["id"], p["position"]) for p in present] == [("B", "前景"), ("A", "背景")]
+    assert [(c["id"], c["desc"]) for c in roster] == [("A", YOUNG), ("B", OLD)]
+
+
+def test_a_label_moves_to_a_person_called_new_who_is_described_far_more_like_that_character():
+    roster = [{"id": "A", "desc": YOUNG}]
+    assert cast.settle(roster, [person(OLD, "A"), person(YOUNG)]) == [cast.NEW, "A"]
+    # Not when the difference is small: the same man seen from another side keeps his label.
+    assert cast.settle(roster, [person("年輕男性，黑色短髮，深色夾克", "A"), person("年輕男性，黑色短髮，戴頭盔")]) == ["A", cast.NEW]
+    # Nor does a label move between two known characters.
+    roster.append({"id": "B", "desc": OLD})
+    assert cast.settle(roster, [person(YOUNG, "B"), person(OLD, "A")]) == ["B", "A"]
+    assert cast.settle(roster, []) == []
+
+
+def test_the_scan_is_asked_without_the_mode_text():
+    from vpp import pipeline
+    prompts = pipeline.load_prompts("MODE_LOCAL_RAW")
+    assert "MODE_LOCAL_RAW" in prompts["observe"] and "MODE_LOCAL_RAW" not in prompts["cast"]
+    assert "MODE_LOCAL_RAW" not in prompts["locate"][0]

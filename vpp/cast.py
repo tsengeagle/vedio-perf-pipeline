@@ -22,6 +22,8 @@ NEW = "新角色"
 OTHER = "其他"
 # A "new" person described almost word for word like a known one is that known person.
 SAME_APPEARANCE = 0.8
+# How much more alike (in `similarity`) a description has to be before a label moves to another person.
+CLEARLY_MORE_ALIKE = 0.25
 # What the review page saves into the run directory. With it there, the run goes on with the human's cast.
 REVIEW_FILE = "cast_review.json"
 
@@ -62,6 +64,34 @@ def frame_ids(shot: int, count: int) -> list[str]:
     return [f"C{shot:03d}{i + 1}" for i in range(count)]
 
 
+def settle(cast: list[dict], people: list[dict]) -> list[str]:
+    """Who each person of one shot is, after checking the model's labels against its own descriptions.
+
+    The model describes the people of a shot correctly and then hands the first label to the wrong one,
+    or to two of them. Its description is the better evidence: a known label goes to the person in the
+    shot who is described most like that character, and whoever else was given it while being described
+    clearly less like that character counts as new.
+    """
+    who = [p["who"] for p in people]
+    for character in cast:
+        label = character["id"]
+        claimants = [i for i, w in enumerate(who) if w == label]
+        if not claimants:
+            continue
+        score = [similarity(p["appearance"], character["desc"]) for p in people]
+        keep = max(claimants, key=score.__getitem__)
+        # Someone the model called new is described far more like this character than the one it named.
+        rival = max((i for i, w in enumerate(who) if w == NEW), key=score.__getitem__, default=None)
+        if rival is not None and score[rival] - score[keep] >= CLEARLY_MORE_ALIKE:
+            keep = rival
+        for i in claimants:
+            # Two descriptions that fit about equally are taken as one person seen twice, not two people.
+            if score[keep] - score[i] >= CLEARLY_MORE_ALIKE:
+                who[i] = NEW
+        who[keep] = label
+    return who
+
+
 def absorb(cast: list[dict], shot: int, people: list[dict], frames: dict[str, float]) -> tuple[list[dict], int]:
     """Fold one shot's answer into the cast (in place). Returns who is in the shot and how many could not be labelled."""
     present: list[dict] = []
@@ -73,12 +103,14 @@ def absorb(cast: list[dict], shot: int, people: list[dict], frames: dict[str, fl
             # The appearance is what the model wrote this time; the review page shows it next to the label it chose.
             present.append({"id": label, "position": position, "appearance": appearance})
 
+    distinct = []
     for person in people:
+        appearance = person["appearance"].strip()
+        if appearance and appearance not in seen_text:  # the same person listed twice
+            seen_text.add(appearance)
+            distinct.append(person)
+    for person, who in zip(distinct, settle(cast, distinct)):
         appearance, position = person["appearance"].strip(), person.get("position", "").strip()
-        if not appearance or appearance in seen_text:  # the same person listed twice
-            continue
-        seen_text.add(appearance)
-        who = person["who"]
         if who != NEW:
             add(who, position, appearance)
             continue
