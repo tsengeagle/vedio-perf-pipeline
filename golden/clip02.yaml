@@ -1,0 +1,45 @@
+# 以 vpp annotate 標註。時間是片段內的秒數。
+video: "clip02"
+characters: 2
+shots: [2.875, 17.917, 22.917, 26.292, 28.792]
+beats:
+  - start: 0
+    end: 2.833
+    initiator: B
+    tags: [gaze]
+    note: "B持槍瞄準遠方"
+  - start: 2.875
+    end: 13.5
+    initiator: A
+    tags: [posture]
+    note: "近景躺臥A起身，轉頭看向遠景持槍B"
+  - start: 13.5
+    end: 17.917
+    initiator: A
+    tags: [gaze, expression]
+    note: "A坐起身，說話，轉頭看向遠景B"
+  - start: 17.917
+    end: 22.917
+    initiator: A
+    tags: [gaze]
+    note: "A緩緩搖頭"
+  - start: 22.917
+    end: 26.292
+    initiator: B
+    tags: [gaze]
+    note: "B轉頭看向後方"
+  - start: 26.292
+    end: 28.708
+    initiator: A
+    tags: [posture]
+    note: "A抓繩子跳出鏡頭"
+  - start: 28.792
+    end: 33.583
+    initiator: B
+    tags: [expression, posture]
+    note: "B抓起飲料喝一口"
+  - start: 33.583
+    end: 35.458
+    initiator: B
+    tags: [gaze, expression]
+    note: "B繼續瞄準"
