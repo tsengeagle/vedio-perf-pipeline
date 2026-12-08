@@ -14,7 +14,7 @@
 | 程式碼位置 | `main`；PR #1–#13 與 #15 皆已合併（#15 於 2026-12-08 合併，內容是 `beats.unit: phase`、氣氛與對話欄位、轉錄修正） |
 | CI | `main` 的最新 commit（PR #15 的合併）通過 |
 | 真實執行 | 2026-12-07 在 Windows（RTX 4060 Ti 8 GB、32 GB RAM、LM Studio）完成第一次；結果見 9.1 |
-| Golden set | 建立中。clip02 已標註（7 個 beat、5 個剪接點，`vpp golden check` 通過）並完成第一次評分；描述的人工覆核待做。`golden/manifest.yaml` 與 `golden/clip02.yaml` 還在 Windows 機器上未提交（見 9.2） |
+| Golden set | 建立中。clip02 已標註（8 個 beat、5 個剪接點，`vpp golden check` 通過）並完成第一次評分；描述的人工覆核待做。`golden/manifest.yaml` 與 `golden/clip02.yaml` 還在 Windows 機器上未提交（見 9.2） |
 
 已具備的能力：
 
@@ -380,18 +380,18 @@ audio:
 
 ### 9.2 clip02 的標註與評分（標註已完成，人工覆核待做）
 
-2026-12-08 使用者完成標註：7 個 beat、5 個剪接點，`vpp golden check golden` 通過。以它對 2026-12-07 的執行結果（`run-19a62b96a6b5`，`beats.unit` 為 `window`、13 個 beat）做了第一次評分，單次執行、單支影片，數字只能看方向：
+2026-12-08 使用者完成標註：8 個 beat、5 個剪接點，`vpp golden check golden` 通過。以它對 2026-12-07 的執行結果（`run-19a62b96a6b5`，`beats.unit` 為 `window`、13 個 beat）做了第一次評分，單次執行、單支影片，數字只能看方向：
 
 | 指標 | 結果 | 說明 |
 |---|---|---|
 | `shot_precision` / `shot_recall` | 1.000 / 1.000 | 5 個剪接點全部命中 |
-| `beat_precision` | 0.462 | 13 個預測命中 6 個；多出來的 7 個多半是同一個動作被相鄰區間重複描述 |
-| `beat_recall` | 0.857 | 7 個標註命中 6 個；漏掉的是 22.9–26.3 秒那個鏡頭（B 轉頭看向後方），模型在該鏡頭沒有產出任何 beat |
-| `beat_start_mae` | 0.403 秒 | |
+| `beat_precision` | 0.538 | 13 個預測命中 7 個；多出來的 6 個多半是同一個動作被相鄰區間重複描述 |
+| `beat_recall` | 0.875 | 8 個標註命中 7 個；漏掉的是 22.9–26.3 秒那個鏡頭（B 轉頭看向後方），模型在該鏡頭沒有產出任何 beat |
+| `beat_start_mae` | 0.345 秒 | |
 | `initiator_accuracy` | 無法計算 | 13 個預測只有 1 個填了主動者，且沒有配對到 |
-| `description_correct_rate` | 尚無 | 6 筆配對待人工覆核 |
+| `description_correct_rate` | 尚無 | 7 筆配對待人工覆核 |
 
-還沒做的：描述的人工覆核（下面第 4 步）、以 `beats.unit: phase` 重跑後比較、提交標註檔。標註沒有涵蓋第一個鏡頭（0–2.875 秒）；模型在那裡報的 beat 目前算成多報，是否補標由標註者決定。
+還沒做的：描述的人工覆核（下面第 4 步）、以 `beats.unit: phase` 重跑後比較、提交標註檔。第一個鏡頭（0–2.875 秒）是事後補標的；標註頁現在會列出每個鏡頭已標的 beat 數（PR 待開，分支 `feat/annotate-shots-and-save-target`）。
 
 步驟（第 1、3 步已完成）：
 
