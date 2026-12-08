@@ -97,7 +97,7 @@ vpp run clip.mp4 --config config.yaml --full   # 觀察沿用檢查點，只跑�
 
 ## 快速開始
 
-第一次使用請照 [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) 一步一步做；下面是已經準備好之後的最短指令。
+第一次使用請照 [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) 一步一步做（處理一支新影片、含角色覆核與描述覆核的完整流程在第 11 節）；下面是已經準備好之後的最短指令。
 
 ```bash
 vpp run /path/to/clip.mp4 --config config.yaml --full
@@ -143,6 +143,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | 0 | 要求的階段全部成功；`run --full` 與 `gates` 則代表 DoD 達成 |
 | 1 | 執行錯誤（找不到檔案、設定無效、缺少工具） |
 | 2 | 執行完成但有缺口；看 `gates.md` 與 `report.md`，重跑同一指令只會重試未完成的部分 |
+| 3 | 角色掃描完成，等人覆核；照印出的指示開啟覆核頁、存檔，再執行同一指令（見「角色覆核」） |
 
 ## 設定
 
@@ -180,7 +181,7 @@ vpp run /path/to/clip.mp4 --config config.yaml --full
 | `cast.frames_per_shot` | 4 | 角色掃描時每個鏡頭給模型看幾張影格，不超過 `llm.max_frames_per_call` |
 | `cast.review` | `true` | 角色掃描後停下來等人覆核，見下方「角色覆核」。無人值守（例如批次執行）時設為 `false`，管線直接採用模型認的結果 |
 | `cast.boxes` | `true` | 覆核時另外逐張影格問模型每個角色在哪裡，把方框畫在覆核頁上。每張取樣影格多一次呼叫；只用於覆核，`cast.review` 關閉時不做 |
-| `observe.per_person` | `false` | 角色確認後，每個區間改成對在場的每個人各問一筆（有沒有動、做了什麼、最後的姿勢），誰先動由程式從回答判斷。搭配 `beats.unit: phase` 時，同一鏡頭內「在動的人相同」的相鄰區間併成一個 beat，所有人都沒動的區間併成一個長 beat（不受 `beats.max_seconds` 限制）。需要 `cast.scan`；鏡頭沒有在場名單時該區間照舊觀察 |
+| `observe.per_person` | `false` | 角色確認後，每個區間改成對在場的每個人各問一筆（有沒有動、做了什麼、最後的姿勢），誰先動由程式從回答判斷；姿勢另外以選項題問（站著、坐著、蹲著、跪著、趴著、仰躺、側躺、看不出來）。搭配 `beats.unit: phase` 時，同一鏡頭內「在動的人相同」的相鄰區間併成一個 beat，所有人都沒動的區間併成一個長 beat（不受 `beats.max_seconds` 限制）。需要 `cast.scan`；鏡頭沒有在場名單時該區間照舊觀察 |
 | `cards.llm` | 沿用 `llm` | 生成卡、短文、審查用的文字模型，欄位同 `llm` |
 | `review.llm` | 沿用 `cards.llm` | 只換一致性審查（G4、G5）的模型，欄位同 `llm` |
 | `review.frames` | `false` | 審查時另外附上每個 beat 的證據影格，檢查文字記錄與畫面是否相符；審查模型必須看得懂圖。每次最多送 `max_frames_per_call` 張，寬度同 `sampling.vlm_image_max_width` |
