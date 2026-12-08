@@ -14,7 +14,7 @@ PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 # Fields that do not change what the model is asked or what it sees.
 # The card stage is keyed separately, so changing it never invalidates observations.
 _FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True, "beats": True,
-                        "cast": True}
+                        "cast": True, "observe": True}
 
 
 class _Strict(BaseModel):
@@ -108,6 +108,13 @@ class CastConfig(_Strict):
     boxes: bool = True
 
 
+class ObserveConfig(_Strict):
+    # With the people of a shot known from the cast scan, ask what each of them does, one entry per
+    # person, and work out who moved first from the frames they name. Without a settled cast for a
+    # shot the window is observed the old way, everything in one description.
+    per_person: bool = False
+
+
 class PipelineConfig(_Strict):
     llm: LLMConfig
     prompt_mode: PromptMode
@@ -117,6 +124,7 @@ class PipelineConfig(_Strict):
     review: ReviewConfig = ReviewConfig()
     beats: BeatsConfig = BeatsConfig()
     cast: CastConfig = CastConfig()
+    observe: ObserveConfig = ObserveConfig()
 
 
 def load_config(path: str | Path) -> PipelineConfig:

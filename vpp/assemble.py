@@ -36,7 +36,9 @@ def resolve_observation(
         rejected += [{"kind": "keyframe", **b} for b in bad]
         if not keyframes:
             keyframes, _ = resolve_keyframes([{"frame": start_id, "desc": "beat start (auto)"}], frames)
+        extra = {"movers": beat.movers, "people": beat.people or []} if beat.movers is not None else {}
         beats.append({
+            **extra,
             "start": start,
             "end": end,
             "initiator": beat.initiator,

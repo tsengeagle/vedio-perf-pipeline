@@ -186,3 +186,53 @@ def test_transcription_reads_the_wav_samples_itself(tmp_path):
         out.writeframes(b"\x00" * 8)
     with pytest.raises(AudioUnavailable, match="16 kHz mono"):
         load_pcm(path)
+
+
+def moving(start, end, movers, shot=1, initiator=None):
+    return {**beat(start, end, shot, initiator), "movers": list(movers)}
+
+
+def spans(groups):
+    return [[n for n, _ in members] for members in groups]
+
+
+def test_records_made_person_by_person_are_grouped_by_who_is_moving_not_by_their_wording():
+    # Every description differs ("0", "2", ...), which the wording rule would keep apart.
+    records = [moving(0, 2, []), moving(2, 4, []),                          # nobody moves: one held pose
+               moving(4, 6, ["B"]), moving(6, 8, ["B"]),                    # B keeps moving: one action
+               moving(8, 10, ["B", "A"]),                                   # A joins in: another beat
+               moving(10, 12, ["A"], shot=2), moving(12, 14, ["A"], shot=2)]  # never across a cut
+    assert spans(phases.group(list(enumerate(records, 1)), 0.5, 15)) == [[1, 2], [3, 4], [5], [6, 7]]
+    # A record made the old way next to one made person by person falls back to the wording.
+    mixed = [moving(0, 2, ["A"]), beat(2, 4)]
+    assert spans(phases.group(list(enumerate(mixed, 1)), 0.5, 15)) == [[1], [2]]
+
+
+def test_a_held_pose_is_one_beat_however_long_while_action_is_still_cut_at_the_limit():
+    still = [moving(t, t + 5, []) for t in range(0, 40, 5)]
+    assert spans(phases.group(list(enumerate(still, 1)), 0.5, 15)) == [list(range(1, 9))]
+    action = [moving(t, t + 5, ["A"]) for t in range(0, 40, 5)]
+    assert spans(phases.group(list(enumerate(action, 1)), 0.5, 15)) == [[1, 2, 3], [4, 5, 6], [7, 8]]
+
+
+def test_the_initiator_of_person_by_person_records_comes_from_the_frames_not_from_the_rewrite():
+    text = phases.PhaseText(desc="d", mood="m", initiator="A", tags=[])
+    members = [(1, moving(0, 2, [])), (2, moving(2, 4, ["B"], initiator="B")), (3, moving(4, 6, ["B"], initiator="B"))]
+    assert phases.build_beat(members, text, {"A", "B"})["initiator"] == "B"      # not the rewrite's "A"
+    tie = [(1, moving(0, 2, ["A", "B"]))]                                        # both started on the same frame
+    assert phases.build_beat(tie, text, {"A", "B"})["initiator"] is None
+    held = [(1, moving(0, 2, []))]
+    assert phases.build_beat(held, text, {"A", "B"})["initiator"] is None
+    assert phases.build_beat([(1, beat(0, 2))], text, {"A", "B"})["initiator"] == "A"  # old records: the rewrite decides
+
+
+def test_person_by_person_records_are_handed_to_the_merge_one_person_at_a_time():
+    def record(n, start, a, b):
+        entries = [{"who": "B", "moves": True, "desc": b}, {"who": "A", "moves": False, "desc": a}]
+        return n, {**moving(start, start + 2, ["B"]), "window_end": start + 4, "people": entries}
+
+    request = phases._request_people([record(1, 0, "趴著", "坐起"), record(2, 2, "仍趴著", "站起")],
+                                     [{"id": "A", "desc": "年輕人"}, {"id": "B", "desc": "年長者"}], "廢墟", None)
+    b_at, a_at = request.index("\nB：\n"), request.index("\nA：\n")
+    assert b_at < request.index("坐起") < request.index("站起") < a_at < request.index("趴著") < request.index("仍趴著")
+    assert "記錄 1｜0.00s–4.00s｜有動作｜坐起" in request and "記錄 2｜2.00s–6.00s｜沒有動｜仍趴著" in request

@@ -43,3 +43,7 @@ audio:
 #   llm:
 #     api_base: "http://localhost:11434/v1"
 #     model: "qwen2.5:14b"
+
+# 逐人觀察：角色確認後，每個區間對在場的每個人各問一筆（預設關閉）
+# observe:
+#   per_person: true
