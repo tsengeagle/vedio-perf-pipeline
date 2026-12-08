@@ -122,3 +122,10 @@ def test_frame_ids_in_what_the_model_wrote_are_replaced_by_their_times():
     assert people.plain("在[F0076]與[F0077]間轉頭", frames) == "在23.9s與24.4s間轉頭"
     assert people.plain("從 [F0076 | 23.92s] 開始，到 F0099 為止", frames) == "從 23.9s 開始，到  為止"
     assert people.plain("手持 M4 步槍", frames) == "手持 M4 步槍"
+
+
+def test_the_roster_says_where_a_person_was_confirmed_to_be():
+    text = people.roster_text("rules", [{"id": "A", "position": "前景"}, {"id": "B", "position": ""}],
+                              [{"id": "A", "desc": "old"}, {"id": "B", "desc": "young"}], {"B": ["1.00s 畫面右側", "3.00s 畫面中央"]})
+    assert "- B（位置不明）：young" in text and "人工確認過他在這個鏡頭中的位置（之後可能移動）：1.00s 畫面右側；3.00s 畫面中央" in text
+    assert text.count("人工確認") == 1

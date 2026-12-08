@@ -33,7 +33,10 @@ h2:first-child{margin-top:0}
 .frames figure{margin:0;flex:1 1 40%;min-width:0;max-width:520px;cursor:pointer}
 .frames img{width:100%;border-radius:4px;display:block;border:2px solid transparent}
 .frames img:hover{border-color:#ffb020}
-.frames .pic{position:relative}
+.frames .pic{position:relative;cursor:crosshair;user-select:none}
+.frames .pic img{-webkit-user-drag:none}
+.frames .box.added{border-style:double;border-width:4px}
+.frames .box.drawing{border:2px dashed #fff;background:rgba(255,255,255,.12)}
 .frames .box{position:absolute;border:2px solid;pointer-events:none}
 .frames .box span{position:absolute;left:-2px;top:-2px;font:700 14px ui-monospace,monospace;color:#000;padding:1px 6px;pointer-events:auto;cursor:pointer}
 .frames .box span:hover{outline:2px solid #fff}
@@ -81,6 +84,7 @@ code{font:13px ui-monospace,monospace;word-break:break-all}
 
     <h2>鏡頭（<span id="shotCount"></span>）</h2>
     <p class="hint" id="boxHint"><label><input type="checkbox" id="showBoxes" checked> 顯示方框</label>　方框是模型另外逐張影格標出的角色位置，顏色與代號跟著上面的角色，灰色的「?」是模型認不出是誰的人；它和下面列出的在場名單是分開問的，兩者不一致的鏡頭請特別留意。<b>框錯了就點框左上角的代號</b>：每點一下換成下一個角色，最後是 ✕（框到的不是人，或框的位置不對）；再點一下回到模型原本的答案。</p>
+    <p class="hint"><b>模型漏掉的人可以自己框</b>：在影格上按住滑鼠拖出方框（雙線框），他會自動加進這個鏡頭的在場名單。點框左上角的代號換人，最後是 ✕，再點一下就刪除這個框。背景裡又小又暗的人最容易被漏掉。</p>
     <div id="shots"></div>
   </div>
 </div>
@@ -107,12 +111,14 @@ function initial() {
     shots: DATA.present.map((s) => ({ shot: s.shot, ok: s.ok, present: s.present.map((p) => ({ ...p })) })),
     // The person's verdict on a box, by frame and position in that frame's list: a label, or WRONG.
     marks: { ...DATA.marks },
+    // Boxes the person drew around someone the model missed: {frame, box, id}.
+    added: DATA.added.map((b) => ({ ...b, box: [...b.box] })),
   };
 }
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
-    if (saved && Array.isArray(saved.characters) && Array.isArray(saved.shots) && saved.shots.length === DATA.shots.length) { saved.marks = saved.marks || {}; return saved; }
+    if (saved && Array.isArray(saved.characters) && Array.isArray(saved.shots) && saved.shots.length === DATA.shots.length) { saved.marks = saved.marks || {}; saved.added = saved.added || []; return saved; }
   } catch (e) { /* fall through to what the page was built with */ }
   return initial();
 }
@@ -156,7 +162,53 @@ function cycleBox(f, i) {
   if (next === auto) delete state.marks[f.id + "#" + i]; else state.marks[f.id + "#" + i] = next;
   changed();
 }
+// A drawn box: the next click names the next character, after the last one it is crossed out, then removed.
+function cycleAdded(b) {
+  const all = ids();
+  if (b.id === WRONG) state.added = state.added.filter((x) => x !== b);
+  else b.id = all[all.indexOf(b.id) + 1] || WRONG;
+  changed();
+}
+const side = (box) => { const x = (box[0] + box[2]) / 2; return x < 1 / 3 ? "畫面左側" : x < 2 / 3 ? "畫面中央" : "畫面右側"; };
+function drawBox(f, shot, box) {
+  const taken = [...f.boxes.map((_, i) => boxOwner(f, i).id), ...state.added.filter((b) => b.frame === f.id).map((b) => b.id)];
+  const id = ids().find((x) => !taken.includes(x)) || ids()[0];
+  if (!id) return flash("先在上面「新增角色」，才能框出他");
+  state.added.push({ frame: f.id, box, id });
+  if (!shot.present.some((p) => p.id === id)) {
+    shot.present.push({ id, position: side(box), appearance: "" });
+    flash(`已把 ${id} 加進鏡頭 ${shot.shot} 的在場名單；不是他就點框上的代號換人`);
+  }
+  changed();
+}
+function startDrawing(e, pic, f, shot) {
+  if (e.button !== 0 || e.target.tagName === "SPAN") return;
+  const area = pic.getBoundingClientRect();
+  const at = (ev) => [Math.min(1, Math.max(0, (ev.clientX - area.left) / area.width)), Math.min(1, Math.max(0, (ev.clientY - area.top) / area.height))];
+  const [x0, y0] = at(e);
+  let ghost = null, box = null;
+  const move = (ev) => {
+    const [x, y] = at(ev);
+    box = [Math.min(x0, x), Math.min(y0, y), Math.max(x0, x), Math.max(y0, y)];
+    if (!ghost) { ghost = el("div", { className: "box drawing" }); pic.append(ghost); }
+    ghost.style.cssText = `left:${100 * box[0]}%;top:${100 * box[1]}%;width:${100 * (box[2] - box[0])}%;height:${100 * (box[3] - box[1])}%`;
+  };
+  const up = () => {
+    removeEventListener("mousemove", move);
+    removeEventListener("mouseup", up);
+    if (ghost) ghost.remove();
+    // Smaller than this is a click, which still means "show this moment in the video".
+    if (!box || box[2] - box[0] < 0.015 || box[3] - box[1] < 0.015) return;
+    dragged = true;
+    drawBox(f, shot, box.map((n) => Math.round(n * 1000) / 1000));
+  };
+  addEventListener("mousemove", move);
+  addEventListener("mouseup", up);
+  e.preventDefault();
+}
+let dragged = false;
 function remark(change) {
+  state.added = state.added.filter((b) => { const to = b.id === WRONG ? WRONG : change(b.id); if (to) b.id = to; return !!to; });
   for (const key of Object.keys(state.marks)) {
     const to = change(state.marks[key]);
     if (to) state.marks[key] = to; else delete state.marks[key];
@@ -221,6 +273,9 @@ function problems() {
   for (const s of state.shots) {
     const here = s.present.map((p) => p.id);
     if (new Set(here).size !== here.length) out.push(["err", `鏡頭 ${s.shot} 把同一個角色列了兩次`]);
+    const frames = DATA.shots.find((x) => x.shot === s.shot).frames.map((f) => f.id);
+    const drawn = [...new Set(state.added.filter((b) => frames.includes(b.frame) && b.id !== WRONG).map((b) => b.id))];
+    for (const id of drawn) if (!here.includes(id)) out.push(["err", `鏡頭 ${s.shot} 框出了 ${id}，但在場名單沒有他；把他加進名單，或把那個框改掉`]);
   }
   const open = state.shots.filter((s) => !s.ok).map((s) => s.shot);
   if (open.length) out.push(["err", `還有 ${open.length} 個鏡頭沒有確認：鏡頭 ${open.join("、")}`]);
@@ -235,7 +290,7 @@ function toJson() {
     boxes: DATA.shots.flatMap((s) => s.frames.flatMap((f) => f.boxes.map((b, i) => {
       const owner = boxOwner(f, i);
       return { frame: f.id, box: b.box, model: b.id, id: owner.id, wrong: owner.wrong };
-    }))),
+    }))).concat(state.added.filter((b) => b.id !== WRONG).map((b) => ({ frame: b.frame, box: b.box, model: null, id: b.id, wrong: false, added: true }))),
   }, null, 2) + "\n";
 }
 // The browser never tells a page where a file is, and a page cannot open a path by itself. So the
@@ -375,7 +430,16 @@ function renderShots() {
         pic.append(el("div", { className: "box" + (owner.wrong ? " wrong" : owner.fixed ? " fixed" : ""),
           style: `left:${x1}%;top:${y1}%;width:${x2 - x1}%;height:${y2 - y1}%;border-color:${color}` }, tag));
       });
-      strip.append(el("figure", { onclick: () => seek(f.time), title: "點一下讓影片停在這裡" },
+      for (const b of state.added.filter((x) => x.frame === f.id)) {
+        const off = b.id === WRONG;
+        const color = off ? "#9aa0aa" : COLORS[LABELS.indexOf(b.id) % COLORS.length];
+        const tag = el("span", { textContent: off ? "✕" : b.id, style: `background:${color}`, title: "你畫的框。點一下換人，最後是 ✕，再點一下刪除" });
+        tag.onclick = (e) => { e.stopPropagation(); cycleAdded(b); };
+        pic.append(el("div", { className: "box added" + (off ? " wrong" : ""),
+          style: `left:${100 * b.box[0]}%;top:${100 * b.box[1]}%;width:${100 * (b.box[2] - b.box[0])}%;height:${100 * (b.box[3] - b.box[1])}%;border-color:${color}` }, tag));
+      }
+      pic.onmousedown = (e) => startDrawing(e, pic, f, s);
+      strip.append(el("figure", { onclick: () => { if (dragged) { dragged = false; return; } seek(f.time); }, title: "點一下讓影片停在這裡；按住拖曳可以框出模型漏掉的人" },
         pic, el("figcaption", { textContent: fmt(f.time) + " s" })));
     }
     const said = info.status !== "OK" ? "模型沒有答出這個鏡頭，請自行填寫在場的人。"

@@ -409,13 +409,18 @@ def run(
         characters = cast.leads(scanned["characters"])
     settled = bool(characters) and scanned is not None
     # Segments are told the cast, so a segment answered under another cast (the review was changed) is asked again.
+    # Where the reviewer confirmed each person to be; told to the per-person observation, so part of what was told.
+    places = cast.confirmed_places(scanned) if settled and cfg.observe.per_person else {}
     told = hashlib.sha256(json.dumps(
-        [characters, [s["present"] for s in scanned["shots"]]], sort_keys=True).encode("utf-8")).hexdigest()[:12] if settled else None
+        [characters, [s["present"] for s in scanned["shots"]]] + ([places] if places else []), sort_keys=True).encode("utf-8")).hexdigest()[:12] if settled else None
 
-    def present_in(start: float) -> Optional[list[dict]]:
+    def shot_at(start: float) -> Optional[dict]:
         if not settled:
             return None
-        shot = next((s for s in scanned["shots"] if s["start"] - 1e-6 <= start < s["end"] - 1e-6), None)
+        return next((s for s in scanned["shots"] if s["start"] - 1e-6 <= start < s["end"] - 1e-6), None)
+
+    def present_in(start: float) -> Optional[list[dict]]:
+        shot = shot_at(start)
         return shot["present"] if shot else None
 
     for segment in segments:
@@ -436,7 +441,7 @@ def run(
             if cfg.observe.per_person and here and frames:
                 header = _user_text(segment, frames, detected, [], previous, timeline, sounds, audio_status)
                 answer = people.observe(cfg.llm, prompts["people"], header, frames, _labels(frames, paths), here,
-                                        characters, ask_json, backoff)
+                                        characters, ask_json, backoff, places.get(shot_at(iv.start)["shot"]))
             else:
                 answer = _observe(cfg.llm, prompts["observe"], make_text, frames, paths, previous, backoff)
             stats["llm_calls"] += answer["attempts"]

@@ -7,7 +7,7 @@ is then read off the frames the entries name instead of being asked.
 from __future__ import annotations
 
 import re
-from typing import Callable, Literal
+from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, create_model
 
@@ -41,10 +41,15 @@ def plain(text: str, frames: dict[str, float]) -> str:
     return _FRAME_ID.sub(lambda m: f"{frames[m.group(1)]:.1f}s" if m.group(1) in frames else "", text).strip()
 
 
-def roster_text(rules: str, present: list[dict], characters: list[dict]) -> str:
+def roster_text(rules: str, present: list[dict], characters: list[dict], places: Optional[dict] = None) -> str:
+    """Who is in the shot. `places` adds where a person confirmed each of them to be, and at which moment."""
     desc = {c["id"]: c["desc"] for c in characters}
     lines = [rules, "", "### 這個鏡頭中的人"]
-    lines += [f"- {p['id']}（{p['position'] or '位置不明'}）：{desc[p['id']]}" for p in present]
+    for p in present:
+        lines.append(f"- {p['id']}（{p['position'] or '位置不明'}）：{desc[p['id']]}")
+        seen = (places or {}).get(p["id"])
+        if seen:
+            lines.append(f"  人工確認過他在這個鏡頭中的位置（之後可能移動）：{'；'.join(seen)}")
     return "\n".join(lines)
 
 
@@ -96,11 +101,11 @@ def to_observation(value: dict, frames: dict[str, float], present: list[dict], c
 
 
 def observe(cfg, prompt: tuple[str, str], header: str, frames: dict[str, float], images: list, present: list[dict],
-            characters: list[dict], ask_json: Callable, backoff: float) -> dict:
+            characters: list[dict], ask_json: Callable, backoff: float, places: Optional[dict] = None) -> dict:
     """Same result shape as the combined observation, so the caller treats both alike."""
     system, rules = prompt
     model = answer_model([p["id"] for p in present], list(frames))
-    answer = ask_json(cfg, system, header + "\n\n" + roster_text(rules, present, characters), images, model, backoff)
+    answer = ask_json(cfg, system, header + "\n\n" + roster_text(rules, present, characters, places), images, model, backoff)
     answer["splits"] = 1
     if answer["status"] == llm.OK:
         answer["people"] = answer["value"].model_dump()

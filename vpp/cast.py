@@ -286,6 +286,7 @@ class _ReviewedBox(_Lenient):
     model: Optional[str] = None  # the scan's label the model gave this box
     id: Optional[str] = None     # who it is, as the person left it
     wrong: bool = False          # the box is around nobody, or in the wrong place
+    added: bool = False          # drawn by the person around someone the model missed
 
 
 class _Review(_Lenient):
@@ -335,9 +336,34 @@ def apply_review(scanned: dict, review: dict) -> dict:
         stands_for = {label: c["id"] for c in review["characters"] for label in c.get("origin") or []}
         boxes = [b for b in review["boxes"] if b["wrong"] or b["id"] is None or b["id"] in ids]
         result["boxes"] = boxes
+        asked = [b for b in boxes if not b.get("added")]
         result["box_review"] = {
-            "total": len(boxes),
-            "wrong": sum(b["wrong"] for b in boxes),
-            "renamed": sum(not b["wrong"] and b["id"] != stands_for.get(b["model"]) for b in boxes),
+            "total": len(asked),
+            "wrong": sum(b["wrong"] for b in asked),
+            "renamed": sum(not b["wrong"] and b["id"] != stands_for.get(b["model"]) for b in asked),
+            "added": len(boxes) - len(asked),
         }
     return result
+
+
+def _where(box: list[float]) -> str:
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    across = "左側" if x < 1 / 3 else "中央" if x < 2 / 3 else "右側"
+    down = "上方" if y < 1 / 3 else "中間高度" if y < 2 / 3 else "下方"
+    return f"畫面{across}、{down}，約佔畫面寬 {round(100 * (box[2] - box[0]))}%、高 {round(100 * (box[3] - box[1]))}%"
+
+
+def confirmed_places(reviewed: dict) -> dict[int, dict[str, list[str]]]:
+    """Where a person confirmed each character to be, per shot: {shot: {id: ["4.76s 畫面右側、…", ...]}}.
+
+    Only boxes a person stands behind: the model's that were left or renamed, and the ones drawn by hand.
+    """
+    places: dict[int, dict[str, list[str]]] = {}
+    for shot in reviewed["shots"]:
+        times = shot.get("frames") or {}
+        here = {p["id"] for p in shot["present"]}
+        for box in reviewed.get("boxes") or []:
+            if box["frame"] in times and not box["wrong"] and box["id"] in here:
+                places.setdefault(shot["shot"], {}).setdefault(box["id"], []).append(
+                    (times[box["frame"]], f"{times[box['frame']]:.2f}s {_where(box['box'])}"))
+    return {shot: {who: [text for _, text in sorted(seen)] for who, seen in by.items()} for shot, by in places.items()}
