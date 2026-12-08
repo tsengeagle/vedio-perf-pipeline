@@ -447,8 +447,12 @@ def run(
     for record in records:
         if record["status"] != llm.OK:
             continue
+        observed = Observation.model_validate(record["observation"])
+        here = [p for p in present_in(record["start"]) or [] if p["id"] in {c["id"] for c in characters}]
+        if record.get("people") and here:  # read again from the model's answer, so a change in how it is read applies
+            observed = people.to_observation(record["people"], record["frames"], here, characters)
         resolved = resolve_observation(
-            Observation.model_validate(record["observation"]), record["frames"], record["fps"], record["n"],
+            observed, record["frames"], record["fps"], record["n"],
             limit=record["end"],
         )
         beats += resolved["beats"]
@@ -464,7 +468,7 @@ def run(
     if cfg.beats.unit == "phase" and beats:
         system = (PROMPT_DIR / "merge.md").read_text(encoding="utf-8").strip()
         beats, phase_stats = phases.consolidate(
-            run_dir, cfg.llm, system, window_beats, characters, setting, timeline,
+            run_dir, cfg.llm, system, (PROMPT_DIR / "merge_people.md").read_text(encoding="utf-8").strip(), window_beats, characters, setting, timeline,
             cfg.beats.similarity, cfg.beats.max_seconds, ask_json, log, backoff)
         stats["llm_calls"] += phase_stats["calls"]
         for key in ("prompt_tokens", "completion_tokens"):

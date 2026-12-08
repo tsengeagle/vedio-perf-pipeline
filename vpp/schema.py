@@ -25,6 +25,10 @@ class ObservedBeat(_Lenient):
     desc: str = ""
     camera: str = ""
     keyframes: list[Any] = []  # validated separately so one bad entry does not sink the beat
+    # Who moves in this beat, when the window was observed person by person (empty: everyone holds still).
+    movers: Optional[list[str]] = None
+    # The same observation kept person by person ({who, moves, desc}), for the merge to read each one's course.
+    people: Optional[list[dict]] = None
 
     @field_validator("tags", mode="before")
     @classmethod

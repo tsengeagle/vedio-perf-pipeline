@@ -115,3 +115,10 @@ def test_with_a_confirmed_cast_each_window_is_asked_about_each_person(three_shot
 def test_per_person_observation_is_off_unless_asked_for_and_then_gets_its_own_run(server):
     plain, per_person = make_cfg(server), make_cfg(server, observe={"per_person": True})
     assert plain.observe.per_person is False and fingerprint(plain) == fingerprint(per_person)
+
+
+def test_frame_ids_in_what_the_model_wrote_are_replaced_by_their_times():
+    frames = {"F0076": 23.917, "F0077": 24.417}
+    assert people.plain("在[F0076]與[F0077]間轉頭", frames) == "在23.9s與24.4s間轉頭"
+    assert people.plain("從 [F0076 | 23.92s] 開始，到 F0099 為止", frames) == "從 23.9s 開始，到  為止"
+    assert people.plain("手持 M4 步槍", frames) == "手持 M4 步槍"

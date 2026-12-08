@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from . import llm, store
+from .people import UNREPORTED
 from .schema import TAGS
 from .timeline import slice_timeline
 
@@ -74,16 +75,29 @@ def _within(members: list[tuple[int, dict]], max_seconds: float) -> list[list[tu
     return parts
 
 
+def _continues(previous: dict, beat: dict, threshold: float) -> bool:
+    """Does this window record carry on the phase of the one before it?
+
+    Records made person by person say who moves, and that decides: while the same people keep moving it
+    is one action, and a stretch in which nobody moves is one held pose. Their wording differs from
+    window to window even then, so it cannot be compared. Other records are compared by their wording.
+    """
+    if previous.get("movers") is not None and beat.get("movers") is not None:
+        return set(previous["movers"]) == set(beat["movers"])
+    return similarity(previous["desc"], beat["desc"]) >= threshold
+
+
 def group(numbered: list[tuple[int, dict]], threshold: float, max_seconds: float) -> list[list[tuple[int, dict]]]:
-    """Consecutive beats of one shot stay together while each reads like the one before it."""
+    """Consecutive beats of one shot stay together while each carries on the one before it."""
     runs: list[list[tuple[int, dict]]] = []
     for n, beat in numbered:
         previous = runs[-1][-1][1] if runs else None
-        if (previous is None or previous["shot"] != beat["shot"]
-                or similarity(previous["desc"], beat["desc"]) < threshold):
+        if previous is None or previous["shot"] != beat["shot"] or not _continues(previous, beat, threshold):
             runs.append([])
         runs[-1].append((n, beat))
-    return [part for run in runs for part in _within(run, max_seconds)]
+    # A pose held by everyone is one beat however long it lasts; only action is cut at `max_seconds`.
+    held = lambda run: all(beat.get("movers") == [] for _, beat in run)  # noqa: E731
+    return [part for run in runs for part in ([run] if held(run) else _within(run, max_seconds))]
 
 
 def pick_keyframes(members: list[dict], start: float, end: float) -> list[dict]:
@@ -110,7 +124,11 @@ def build_beat(members: list[tuple[int, dict]], text: Optional[PhaseText], label
     """One merged beat. Without a usable rewrite, the first member's own words stand for the group."""
     beats = [beat for _, beat in members]
     first = beats[0]
-    if text is not None and text.initiator in labels:
+    timed = next((b for b in beats if b.get("movers")), None)
+    if all(b.get("movers") is not None for b in beats):
+        # Observed person by person: whoever moves in the first window with movement, as read off the frames.
+        initiator = timed["initiator"] if timed else None
+    elif text is not None and text.initiator in labels:
         initiator = text.initiator
     else:  # the model named nobody, or somebody who is not in the cast: go by what the windows recorded
         votes = Counter(b["initiator"] for b in beats if b["initiator"])
@@ -173,10 +191,33 @@ def _request(members: list[tuple[int, dict]], characters: list[dict], setting: s
     return "\n".join(lines)
 
 
+def _request_people(members: list[tuple[int, dict]], characters: list[dict], setting: str, timeline) -> str:
+    """The same records laid out person by person, so each one's course can be read straight through."""
+    # A person the model skipped in one record is left out of it rather than quoted as a description.
+    here = list(dict.fromkeys(p["who"] for _, beat in members for p in beat["people"] if p["desc"] != UNREPORTED))
+    # Only the people of this shot are named: given the whole cast, the rewrite writes the absent ones in.
+    lines = [f"場景：{setting or 'unknown'}", "", "在場的人："]
+    lines += [f"- {c['id']}：{c['desc']}" for c in characters if c["id"] in here]
+    lines += ["", f"鏡頭 {members[0][1]['shot']}，同一個階段的記錄，依人分開："]
+    for who in here:
+        lines += ["", f"{who}："]
+        for n, beat in members:
+            for p in beat["people"]:
+                if p["who"] == who and p["desc"] != UNREPORTED:
+                    span = f"{beat['start']:.2f}s–{beat.get('window_end', beat['end']):.2f}s"
+                    lines.append(f"  記錄 {n}｜{span}｜{'有動作' if p['moves'] else '沒有動'}｜{p['desc']}")
+    speech = [e for e in slice_timeline(timeline or [], members[0][1]["start"], max(b["end"] for _, b in members))
+              if e["type"] == "speech"]
+    if speech:
+        lines += ["", "對話："] + [f"  [{e['start']:.2f}s–{e['end']:.2f}s] {e['text'].strip()}" for e in speech]
+    return "\n".join(lines)
+
+
 def consolidate(
     run_dir: Path,
     model_cfg,
     system: str,
+    system_people: str,
     window_beats: list[dict],
     characters: list[dict],
     setting: str,
@@ -192,12 +233,15 @@ def consolidate(
     A group whose rewrite failed is still one beat, described in its first member's words, and the
     next run asks again.
     """
+    system_all = system
     labels = {c["id"].strip().upper() for c in characters}
     groups = group(list(enumerate(window_beats, 1)), threshold, max_seconds)
     merged: list[dict] = []
     stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "by_status": {}}
     for index, members in enumerate(groups, 1):
-        request = _request(members, characters, setting, timeline)
+        by_person = all(beat.get("people") for _, beat in members)
+        request = (_request_people if by_person else _request)(members, characters, setting, timeline)
+        system = system_people if by_person else system_all
         blob = json.dumps([system, model_cfg.api_base, model_cfg.model, model_cfg.temperature, request],
                           ensure_ascii=False)
         key = hashlib.sha256(blob.encode("utf-8")).hexdigest()

@@ -6,6 +6,7 @@ is then read off the frames the entries name instead of being asked.
 """
 from __future__ import annotations
 
+import re
 from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, create_model
@@ -30,6 +31,14 @@ def answer_model(who: list[str], frame_ids: list[str]) -> type[BaseModel]:
     )
     return create_model("PeopleObservation", __base__=_Lenient, people=(list[person], ...),
                         contact=(str, ...), camera=(str, ...), setting=(str, ...))
+
+
+_FRAME_ID = re.compile(r"\[?\b([A-Z]\d{3,5})\b(?:\s*\|\s*[\d.]+\s*s)?\]?")
+
+
+def plain(text: str, frames: dict[str, float]) -> str:
+    """Frame IDs mean nothing to a reader: say the time instead, and drop an ID that is not a frame."""
+    return _FRAME_ID.sub(lambda m: f"{frames[m.group(1)]:.1f}s" if m.group(1) in frames else "", text).strip()
 
 
 def roster_text(rules: str, present: list[dict], characters: list[dict]) -> str:
@@ -57,8 +66,8 @@ def to_observation(value: dict, frames: dict[str, float], present: list[dict], c
             entries.append({"who": p["id"], "moves": False, "desc": UNREPORTED, "start": 0, "end": len(ids) - 1, "end_state": ""})
             continue
         start, end = sorted((order[person["start_frame"]], order[person["end_frame"]]))
-        entries.append({"who": p["id"], "moves": person["moves"], "desc": person["desc"].strip(), "start": start, "end": end,
-                        "end_state": person["end_state"].strip()})
+        entries.append({"who": p["id"], "moves": person["moves"], "desc": plain(person["desc"], frames), "start": start,
+                        "end": end, "end_state": plain(person["end_state"], frames)})
     movers = sorted((e for e in entries if e["moves"]), key=lambda e: e["start"])
     first = movers[0]["start"] if movers else 0
     last = max((e["end"] for e in movers), default=len(ids) - 1)
@@ -66,7 +75,7 @@ def to_observation(value: dict, frames: dict[str, float], present: list[dict], c
     initiator = movers[0]["who"] if movers and (len(movers) == 1 or movers[1]["start"] > first) else None
     still = [e for e in entries if not e["moves"]]
     desc = "；".join(f"{e['who']}：{e['desc']}" for e in movers + still)
-    contact = value["contact"].strip()
+    contact = plain(value["contact"], frames)
     if contact:
         desc += f"；接觸：{contact}"
     middle = (first + last) // 2
@@ -79,6 +88,8 @@ def to_observation(value: dict, frames: dict[str, float], present: list[dict], c
         "beats": [{
             "start_frame": ids[first], "end_frame": ids[last], "initiator": initiator,
             "tags": ["contact"] if contact else [], "desc": desc, "camera": value["camera"].strip(), "keyframes": keyframes,
+            "movers": [e["who"] for e in movers],
+            "people": [{"who": e["who"], "moves": e["moves"], "desc": e["desc"]} for e in entries],
         }],
         "summary": summary,
     })
