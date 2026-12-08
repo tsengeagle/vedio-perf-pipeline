@@ -13,7 +13,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import audio, cards, gates, golden, humanreview, llm, media, pipeline, scoring, store, textstages
+from . import audio, cards, cast, gates, golden, humanreview, llm, media, pipeline, scoring, store, textstages
 from .config import load_config
 from .parsing import ParseError, extract_json
 from .annotate import build_page
@@ -192,6 +192,8 @@ def _relative(target: Path, start: Path) -> str:
 def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None, video: Path | None = None) -> dict:
     pred = json.loads(pred_path.read_text(encoding="utf-8"))
     metrics = scoring.score(pred, ann.model_dump())
+    # "human" when a person confirmed who is who: such a run is not comparable with an unattended one.
+    metrics["cast_source"] = (pred.get("cast") or {}).get("source")
     run_dir = pred_path.parent
     health, source = run_dir / "health.json", run_dir / "source.json"
     if health.is_file() and source.is_file():
@@ -218,6 +220,8 @@ def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str
     for metric in scoring.DIRECTION:
         value = metrics.get(metric)
         print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
+    if metrics["cast_source"]:
+        print(f"cast: {'confirmed by a person' if metrics['cast_source'] == 'human' else 'from the model, not reviewed'}")
     if reviews_path:
         print(f"descriptions: {metrics['description_reviewed']} reviewed, "
               f"{metrics['description_pending']} pending in {reviews_path}")
@@ -250,6 +254,9 @@ def eval_batch(golden_dir: str, config_path: str, out_dir: str) -> int:
             run_dir, health = pipeline.run(video, cfg, out / "runs" / entry.id)
             metrics = _score_one(ann, run_dir / "observation.json", out / entry.id,
                                  root / "reviews" / f"{entry.id}.yaml", video)
+        except cast.ReviewPending as pending:
+            row.update(status="skipped", detail=str(pending))
+            continue
         except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
             row.update(status="error", detail=str(exc))
             continue
@@ -288,7 +295,14 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
 
 def _run_one(video: Path, cfg, out, args) -> int:
-    run_dir, health = pipeline.run(video, cfg, out)
+    try:
+        run_dir, health = pipeline.run(video, cfg, out)
+    except cast.ReviewPending as pending:
+        print(f"[paused] the cast scan is done and needs your review.\n"
+              f"  1. open in a browser: {pending.page}\n"
+              f"  2. check each shot and save as: {pending.target}\n"
+              f"  3. run the same command again")
+        return 3
     # 0: everything asked for succeeded; 2: finished with gaps (see report and gates), rerun to retry.
     ok = health["complete"]
     if ok and (args.cards or args.full):
@@ -379,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"error: {video.name}: {exc}", file=sys.stderr)
                     codes[video.name] = 1
             for name, code in codes.items():
-                print(f"[{ {0: 'done', 2: 'incomplete'}.get(code, 'error') }] {name}")
+                print(f"[{ {0: 'done', 2: 'incomplete', 3: 'awaiting cast review'}.get(code, 'error') }] {name}")
             return 0 if not any(codes.values()) else 2
         if args.cmd == "clean":
             freed = pipeline.clean(Path(args.run_dir))

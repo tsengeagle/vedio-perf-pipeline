@@ -23,6 +23,14 @@ audio:
 #   similarity: 0.5       # 相鄰描述的文字重疊比例達到這個值才合併；調高切得較細
 #   max_seconds: 15       # 單一 beat 的長度上限
 
+# 觀察之前先逐鏡頭認一次人，掃描完會停下來，等你在 cast_review.html 覆核並存檔後再執行一次（預設）。
+# 無人值守時把 review 關掉，管線直接採用模型認的結果
+# cast:
+#   scan: true
+#   frames_per_shot: 4
+#   review: false
+#   boxes: true           # 覆核頁上畫出模型認為每個角色所在的方框
+
 # 生成卡是純文字階段；想用不同的（例如較強的文字）模型時再啟用
 # cards:
 #   llm:

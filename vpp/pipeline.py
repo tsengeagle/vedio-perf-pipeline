@@ -10,7 +10,7 @@ from typing import Callable, Optional
 
 from pydantic import ValidationError
 
-from . import audio, llm, media, phases, report, store
+from . import audio, cast, castpage, llm, media, phases, report, store
 from .assemble import merge_beats, merge_cuts, resolve_observation
 from .config import PipelineConfig, fingerprint
 from .keyframes import index_frames
@@ -22,6 +22,7 @@ from .planning import (
     frame_timestamps,
     normalize_intervals,
     plan_two_tier,
+    shot_spans,
     split_at_cuts,
     split_by_frame_budget,
 )
@@ -48,6 +49,12 @@ def load_prompts(mode: str) -> dict[str, str]:
     prompts = {"observe": mode_text + "\n\n" + read("observe.md"), "pass1": read("pass1.md")}
     blob = json.dumps(prompts, sort_keys=True, ensure_ascii=False).encode("utf-8")
     prompts["sha"] = hashlib.sha256(blob).hexdigest()
+    # Hashed apart from the rest, and only used when the scan is on, so runs without it keep their fingerprint.
+    prompts["cast"] = mode_text + "\n\n" + read("cast.md")
+    prompts["cast_sha"] = hashlib.sha256(prompts["cast"].encode("utf-8")).hexdigest()
+    role, rules = read("locate.md").split("\n---\n")
+    # Without the mode text: with it in front, the model returns no boxes for most frames (measured on clip02).
+    prompts["locate"] = (role, rules)
     return prompts
 
 
@@ -281,8 +288,10 @@ def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff, c
 
 def _user_text(
     window: Window, frames: dict[str, float], cuts, characters: list[dict], previous: str,
-    timeline, sounds, audio_status: str,
+    timeline, sounds, audio_status: str, present: Optional[list[dict]] = None, settled: bool = False,
 ) -> str:
+    """`settled` means the cast came from the cast scan and may not grow; `present` is who that scan
+    found in this window's shot (None when it could not tell)."""
     iv = window.interval
     stamps = list(frames.values())
     if stamps and len(frames) < len(window.frames):  # a half of a split window
@@ -297,7 +306,16 @@ def _user_text(
             inside.append(f"- {cut:.2f}s（{first} 起為新鏡頭）")
     if inside:
         lines += ["", "### 已偵測到的剪接點（beat 不得跨越）"] + inside
-    if characters:
+    if characters and settled:
+        lines += ["", "### 已知角色（已由前一個步驟確認；沿用這些代號，characters 照這份清單填）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
+        known = {c["id"] for c in characters}
+        here = [p for p in present or [] if p["id"] in known]
+        if present is not None and here:
+            lines += ["", "### 這個鏡頭中的人（已確認；只描述這些人，不要描述名單以外的人）"]
+            lines += [f"- {p['id']}（{p['position'] or '位置不明'}）" for p in here]
+        elif present is not None:
+            lines += ["", "### 這個鏡頭中的人", "（沒有辨識出已知角色）"]
+    elif characters:
         spare = next_label(characters)
         rule = "同一個人沿用同一個代號" + (f"；畫面中的人不符合其中任何一位時，使用新的代號 {spare}" if spare else "")
         lines += ["", f"### 已知角色（{rule}）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
@@ -328,7 +346,10 @@ def run(
     info = media.probe(video)
     prompts = load_prompts(cfg.prompt_mode)
     video_sha = store.sha256_file(video)
-    fp = fingerprint(cfg, video_sha=video_sha, prompt_sha=prompts["sha"], planner=PLANNER)
+    extra = {"video_sha": video_sha, "prompt_sha": prompts["sha"], "planner": PLANNER}
+    if cfg.cast.scan:
+        extra["cast"] = f"{prompts['cast_sha']}:{cfg.cast.frames_per_shot}" + (":reviewed" if cfg.cast.review else "")
+    fp = fingerprint(cfg, **extra)
     out_root = Path(out_root) if out_root else video.parent / f"{video.stem}_output"
     run_dir = store.open_run(out_root, fp, {"video": video.name, "video_sha256": video_sha})
     log(f"[init] {video.name} {info.duration:.2f}s -> {run_dir}")
@@ -342,18 +363,53 @@ def run(
     records: list[dict] = []
     characters: list[dict] = []
     previous = setting = ""
+    scanned, cast_stats = None, None
+    if cfg.cast.scan:
+        scanned, cast_stats = cast.scan(
+            video, run_dir, cfg.llm, prompts["cast"], shot_spans(info.duration, detected or []),
+            min(cfg.cast.frames_per_shot, cfg.llm.max_frames_per_call), cfg.sampling.vlm_image_max_width,
+            ask_json, log, backoff)
+        stats["llm_calls"] += cast_stats["calls"]
+        for key in ("prompt_tokens", "completion_tokens"):
+            stats[key] += cast_stats[key]
+        if cfg.cast.review:
+            review = cast.read_review(run_dir / cast.REVIEW_FILE)
+            boxes = None
+            if cfg.cast.boxes:
+                boxes, box_stats = cast.locate(run_dir, cfg.llm, prompts["locate"], scanned, ask_json, log, backoff)
+                stats["llm_calls"] += box_stats["calls"]
+                for key in ("prompt_tokens", "completion_tokens"):
+                    stats[key] += box_stats[key]
+            page = castpage.build(video, info.duration, run_dir, scanned, review, boxes)
+            if review is None:
+                log(f"[cast] waiting for review: {page}")
+                raise cast.ReviewPending(page, run_dir / cast.REVIEW_FILE)
+            scanned = cast.apply_review(scanned, review)
+        characters = cast.leads(scanned["characters"])
+    settled = bool(characters) and scanned is not None
+    # Windows are told the cast, so a window answered under another cast (the review was changed) is asked again.
+    told = hashlib.sha256(json.dumps(
+        [characters, [s["present"] for s in scanned["shots"]]], sort_keys=True).encode("utf-8")).hexdigest()[:12] if settled else None
+
+    def present_in(start: float) -> Optional[list[dict]]:
+        if not settled:
+            return None
+        shot = next((s for s in scanned["shots"] if s["start"] - 1e-6 <= start < s["end"] - 1e-6), None)
+        return shot["present"] if shot else None
+
     for window in windows:
         iv = window.interval
         cache = run_dir / "windows" / f"w{window.n:04d}.json"
         record = _read_json(cache)
-        if record is None or record["status"] != llm.OK:
+        if record is None or record["status"] != llm.OK or record.get("cast") != told:
             log(f"[observe] {window.n}/{len(windows)} {iv.start:.1f}s-{iv.end:.1f}s ({iv.tier})")
             paths = media.extract_frames(
                 video, run_dir / "frames" / f"w{window.n:04d}", window.frames, cfg.sampling.vlm_image_max_width
             )
             frames = {fid: window.frames[fid] for fid in paths}
             make_text = lambda part, prev: _user_text(  # noqa: E731
-                window, part, detected, characters, prev, timeline, sounds, audio_status)
+                window, part, detected, characters, prev, timeline, sounds, audio_status,
+                present_in(window.interval.start), settled)
             call_started = time.perf_counter()  # monotonic() ticks every ~16 ms on Windows
             answer = _observe(cfg.llm, prompts["observe"], make_text, frames, paths, previous, backoff)
             stats["llm_calls"] += answer["attempts"]
@@ -363,13 +419,14 @@ def run(
                 "n": window.n, "start": iv.start, "end": iv.end, "tier": iv.tier, "fps": window.fps,
                 "status": answer["status"], "detail": answer["detail"], "attempts": answer["attempts"],
                 "splits": answer["splits"], "elapsed": round(time.perf_counter() - call_started, 4),
-                "frames": frames, "raw": answer["raw"],
+                "frames": frames, "raw": answer["raw"], "cast": told,
                 "observation": answer["value"].model_dump() if answer["status"] == llm.OK else None,
             }
             store.write_json(cache, record)
         records.append(record)
         if record["status"] == llm.OK:
-            characters = extend_roster(characters, record["observation"]["characters"])
+            if not settled:  # a scanned cast is final; what a window says about it is not taken over
+                characters = extend_roster(characters, record["observation"]["characters"])
             previous = record["observation"]["summary"] or previous
             setting = setting or record["observation"].get("setting", "")
 
@@ -418,6 +475,8 @@ def run(
         "shots_source": "model" if detected is None else f"ffmpeg scene score > {cfg.sampling.scene_threshold:g}",
         "model_shots": model_cuts, "beat_unit": cfg.beats.unit, "beats": beats,
     }
+    if scanned is not None:
+        observation["cast"] = scanned
     if phase_stats is not None:
         # Kept so every phase can be traced back to what the model wrote for each window.
         observation["window_beats"] = [
@@ -446,6 +505,8 @@ def run(
         "window_beats": len(window_beats),
         # A phase whose rewrite failed is described in its first window beat's words.
         "phase_rewrites_by_status": phase_stats["by_status"] if phase_stats else {},
+        "cast_shots_by_status": cast_stats["by_status"] if cast_stats else {},
+        "cast_source": scanned["source"] if scanned else None,
         "keyframes_written": written,
         "keyframes_failed": failed,
         # The three below describe this invocation only; a resumed run reports less work.

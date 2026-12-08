@@ -13,7 +13,8 @@ PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 
 # Fields that do not change what the model is asked or what it sees.
 # The card stage is keyed separately, so changing it never invalidates observations.
-_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True, "beats": True}
+_FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True, "beats": True,
+                        "cast": True}
 
 
 class _Strict(BaseModel):
@@ -91,6 +92,22 @@ class BeatsConfig(_Strict):
     max_seconds: float = Field(15.0, gt=0)
 
 
+class CastConfig(_Strict):
+    # Before observing, go through the video shot by shot and settle who is who. Later stages are then
+    # told who is in each shot. One model call per shot.
+    scan: bool = True
+    # Frames shown per shot; never more than llm.max_frames_per_call.
+    frames_per_shot: int = Field(4, gt=0)
+    # Stop after the scan and wait for a person to check it on the review page (cast_review.html in the
+    # run directory). Running the same command again after saving goes on with the confirmed cast.
+    # On by default: a wrong name turns a whole shot around, and a person sees it at a glance.
+    # Turn it off for unattended runs; they then go on with whatever the model said.
+    review: bool = True
+    # For the review page, also ask where each character is in every sampled frame and draw the boxes.
+    # One more call per frame; nothing after the review uses them.
+    boxes: bool = True
+
+
 class PipelineConfig(_Strict):
     llm: LLMConfig
     prompt_mode: PromptMode
@@ -99,6 +116,7 @@ class PipelineConfig(_Strict):
     cards: CardsConfig = CardsConfig()
     review: ReviewConfig = ReviewConfig()
     beats: BeatsConfig = BeatsConfig()
+    cast: CastConfig = CastConfig()
 
 
 def load_config(path: str | Path) -> PipelineConfig:
