@@ -321,7 +321,14 @@ def test_the_review_page_shows_where_the_model_placed_each_character(three_shots
         "characters": [{"id": "A", "desc": "blue shirt", "minor": False, "origin": ["B"]},
                        {"id": "B", "desc": "red shirt", "minor": False, "origin": ["A"]}],
         "shots": [{"shot": n, "present": [{"id": "B", "position": "前景"}]} for n in (1, 2, 3)],
+        # The person's verdict on each box: the scan's A is B now, so "B" agrees with the model;
+        # one box is really the other person, one is around nobody.
+        "boxes": [{"frame": fid, "box": [0.1, 0.2, 0.5, 0.9], "model": "A", "id": who, "wrong": wrong}
+                  for fid, who, wrong in [("C0011", "B", False), ("C0012", "A", False), ("C0021", None, True),
+                                          ("C0022", "B", False), ("C0031", "B", False), ("C0032", "B", False)]],
     })
-    go(three_shots, cfg, tmp_path)
+    run_dir, _ = go(three_shots, cfg, tmp_path)
+    assert load(run_dir, "observation.json")["cast"]["box_review"] == {"total": 6, "wrong": 1, "renamed": 1}
+    assert page_data(run_dir)["marks"] == {"C0012#0": "A", "C0021#0": "x"}  # reopening shows the verdicts again
     assert [c["origin"] for c in page_data(run_dir)["characters"]] == [["B"], ["A"]]
     assert sum(r["kind"] == "locate" for r in server.requests) == 6

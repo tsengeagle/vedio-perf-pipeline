@@ -248,9 +248,18 @@ class _ReviewedCharacter(_Lenient):
     origin: list[str] = []
 
 
+class _ReviewedBox(_Lenient):
+    frame: str
+    box: list[float]
+    model: Optional[str] = None  # the scan's label the model gave this box
+    id: Optional[str] = None     # who it is, as the person left it
+    wrong: bool = False          # the box is around nobody, or in the wrong place
+
+
 class _Review(_Lenient):
     characters: list[_ReviewedCharacter]
     shots: list[_ReviewedShot]
+    boxes: list[_ReviewedBox] = []
 
 
 def read_review(path: Path) -> Optional[dict]:
@@ -288,4 +297,15 @@ def apply_review(scanned: dict, review: dict) -> dict:
         frame = c["frame"] if c["frame"] in times else None
         characters.append({"id": c["id"], "desc": c["desc"].strip(), "first_shot": first, "frame": frame,
                            "time": times.get(frame), "minor": c["minor"]})
-    return {"source": "human", "characters": characters, "shots": shots}
+    result = {"source": "human", "characters": characters, "shots": shots}
+    if review.get("boxes"):
+        # Kept with the verdicts: they say how far the model's boxes can be trusted, and where each person is.
+        stands_for = {label: c["id"] for c in review["characters"] for label in c.get("origin") or []}
+        boxes = [b for b in review["boxes"] if b["wrong"] or b["id"] is None or b["id"] in ids]
+        result["boxes"] = boxes
+        result["box_review"] = {
+            "total": len(boxes),
+            "wrong": sum(b["wrong"] for b in boxes),
+            "renamed": sum(not b["wrong"] and b["id"] != stands_for.get(b["model"]) for b in boxes),
+        }
+    return result

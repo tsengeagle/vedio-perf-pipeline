@@ -29,13 +29,16 @@ h2:first-child{margin-top:0}
 .badge{font:700 18px ui-monospace,monospace;color:#15171a;background:#ffb020;border-radius:6px;min-width:30px;text-align:center;padding:2px 6px}
 .badge.minor{background:#6a707a}
 .t{font:600 15px ui-monospace,monospace}
-.frames{display:flex;gap:6px;margin:6px 0}
-.frames figure{margin:0;flex:1 1 0;min-width:0;max-width:320px;cursor:pointer}
+.frames{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.frames figure{margin:0;flex:1 1 40%;min-width:0;max-width:520px;cursor:pointer}
 .frames img{width:100%;border-radius:4px;display:block;border:2px solid transparent}
 .frames img:hover{border-color:#ffb020}
 .frames .pic{position:relative}
 .frames .box{position:absolute;border:2px solid;pointer-events:none}
-.frames .box span{position:absolute;left:-2px;top:-2px;font:700 12px ui-monospace,monospace;color:#000;padding:0 4px}
+.frames .box span{position:absolute;left:-2px;top:-2px;font:700 14px ui-monospace,monospace;color:#000;padding:1px 6px;pointer-events:auto;cursor:pointer}
+.frames .box span:hover{outline:2px solid #fff}
+.frames .box.fixed{border-width:3px}
+.frames .box.wrong{border-style:dashed;border-color:#9aa0aa!important;opacity:.6}
 body.nobox .frames .box{display:none}
 .frames figcaption{font:12px ui-monospace,monospace;color:#a0a6b0;text-align:center}
 img.face{height:64px;border-radius:4px;cursor:pointer}
@@ -77,7 +80,7 @@ code{font:13px ui-monospace,monospace;word-break:break-all}
     <div class="row"><button id="addChar">新增角色</button></div>
 
     <h2>鏡頭（<span id="shotCount"></span>）</h2>
-    <p class="hint" id="boxHint"><label><input type="checkbox" id="showBoxes" checked> 顯示方框</label>　方框是模型另外逐張影格標出的角色位置，顏色與代號跟著上面的角色，灰色的「?」是模型認不出是誰的人；它和下面列出的在場名單是分開問的，兩者不一致的鏡頭請特別留意。</p>
+    <p class="hint" id="boxHint"><label><input type="checkbox" id="showBoxes" checked> 顯示方框</label>　方框是模型另外逐張影格標出的角色位置，顏色與代號跟著上面的角色，灰色的「?」是模型認不出是誰的人；它和下面列出的在場名單是分開問的，兩者不一致的鏡頭請特別留意。<b>框錯了就點框左上角的代號</b>：每點一下換成下一個角色，最後是 ✕（框到的不是人，或框的位置不對）；再點一下回到模型原本的答案。</p>
     <div id="shots"></div>
   </div>
 </div>
@@ -102,12 +105,14 @@ function initial() {
   return {
     characters: DATA.characters.map((c) => ({ ...c })),
     shots: DATA.present.map((s) => ({ shot: s.shot, ok: s.ok, present: s.present.map((p) => ({ ...p })) })),
+    // The person's verdict on a box, by frame and position in that frame's list: a label, or WRONG.
+    marks: { ...DATA.marks },
   };
 }
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
-    if (saved && Array.isArray(saved.characters) && Array.isArray(saved.shots) && saved.shots.length === DATA.shots.length) return saved;
+    if (saved && Array.isArray(saved.characters) && Array.isArray(saved.shots) && saved.shots.length === DATA.shots.length) { saved.marks = saved.marks || {}; return saved; }
   } catch (e) { /* fall through to what the page was built with */ }
   return initial();
 }
@@ -132,11 +137,37 @@ function shotAt(t) { const s = DATA.shots.find((x) => t >= x.start - 1e-6 && t <
 const ids = () => state.characters.map((c) => c.id);
 const sightings = (id) => state.shots.filter((s) => s.present.some((p) => p.id === id)).length;
 const sortChars = () => state.characters.sort((a, b) => a.id.localeCompare(b.id));
+const WRONG = "x";
+// Who a box belongs to now: what the person marked, else the character that stands for the scan's label.
+function boxOwner(f, i) {
+  const scanned = f.boxes[i].id;
+  const auto = scanned ? state.characters.find((c) => (c.origin || []).includes(scanned)) : null;
+  const mark = state.marks[f.id + "#" + i];
+  if (mark === WRONG) return { wrong: true, id: null, auto, fixed: true };
+  const marked = mark ? state.characters.find((c) => c.id === mark) : null;
+  return { wrong: false, id: marked ? marked.id : auto ? auto.id : null, auto, fixed: !!marked };
+}
+function cycleBox(f, i) {
+  // Each click moves on: the model's answer, every other character, "this box is wrong", and round again.
+  const now = boxOwner(f, i);
+  const auto = now.auto ? now.auto.id : null;
+  const options = [auto, ...ids().filter((id) => id !== auto), WRONG];
+  const next = options[(options.indexOf(now.wrong ? WRONG : now.id) + 1) % options.length];
+  if (next === auto) delete state.marks[f.id + "#" + i]; else state.marks[f.id + "#" + i] = next;
+  changed();
+}
+function remark(change) {
+  for (const key of Object.keys(state.marks)) {
+    const to = change(state.marks[key]);
+    if (to) state.marks[key] = to; else delete state.marks[key];
+  }
+}
 function relabel(c, to) {
   // Taking a label that is in use swaps the two characters' labels everywhere.
   const from = c.id;
   const other = state.characters.find((x) => x.id === to);
   for (const s of state.shots) for (const p of s.present) p.id = p.id === from ? to : p.id === to ? from : p.id;
+  remark((m) => m === from ? to : m === to ? from : m);
   if (other) other.id = from;  // `origin` stays with each character: the boxes follow the person, not the letter
   c.id = to;
   sortChars();
@@ -150,6 +181,7 @@ function mergeInto(c, to) {
     s.present = s.present.filter((p) => !(p.id === c.id && already));
     for (const p of s.present) if (p.id === c.id) p.id = to;
   }
+  remark((m) => m === c.id ? to : m);
   target.origin = [...(target.origin || []), ...(c.origin || [])];
   state.characters = state.characters.filter((x) => x !== c);
   changed();
@@ -158,6 +190,7 @@ function removeChar(c) {
   const n = sightings(c.id);
   if (n && !confirm(`角色 ${c.id} 出現在 ${n} 個鏡頭，刪除後這些鏡頭不再列出他。確定刪除？`)) return;
   for (const s of state.shots) s.present = s.present.filter((p) => p.id !== c.id);
+  remark((m) => m === c.id ? null : m);
   state.characters = state.characters.filter((x) => x !== c);
   changed();
 }
@@ -198,6 +231,11 @@ function toJson() {
     video: DATA.name,
     characters: state.characters.map((c) => ({ id: c.id, desc: c.desc.trim(), minor: !!c.minor, frame: c.frame || null, origin: c.origin || [] })),
     shots: state.shots.map((s) => ({ shot: s.shot, present: s.present.map((p) => ({ id: p.id, position: p.position.trim() })) })),
+    // Every box with the verdict on it: `model` is the scan's label, `id` who it really is, `wrong` a box around nobody.
+    boxes: DATA.shots.flatMap((s) => s.frames.flatMap((f) => f.boxes.map((b, i) => {
+      const owner = boxOwner(f, i);
+      return { frame: f.id, box: b.box, model: b.id, id: owner.id, wrong: owner.wrong };
+    }))),
   }, null, 2) + "\n";
 }
 // The browser never tells a page where a file is, and a page cannot open a path by itself. So the
@@ -327,15 +365,16 @@ function renderShots() {
     const strip = el("div", { className: "frames" });
     for (const f of info.frames) {
       const pic = el("div", { className: "pic" }, el("img", { src: f.src, loading: "lazy", alt: f.id }));
-      for (const b of f.boxes) {
-        // The box carries the scan's label; it is shown under the label that character has now.
-        const owner = b.id ? state.characters.find((c) => (c.origin || []).includes(b.id)) : null;
-        const color = owner ? COLORS[LABELS.indexOf(owner.id) % COLORS.length] : "#9aa0aa";
+      f.boxes.forEach((b, k) => {
+        const owner = boxOwner(f, k);
+        const color = owner.id ? COLORS[LABELS.indexOf(owner.id) % COLORS.length] : "#9aa0aa";
         const [x1, y1, x2, y2] = b.box.map((n) => 100 * n);
-        const frame = el("div", { className: "box", style: `left:${x1}%;top:${y1}%;width:${x2 - x1}%;height:${y2 - y1}%;border-color:${color}` },
-          el("span", { textContent: owner ? owner.id : "?", style: `background:${color}` }));
-        pic.append(frame);
-      }
+        const tag = el("span", { textContent: owner.wrong ? "✕" : owner.id || "?", style: `background:${color}`,
+          title: "點一下修正：換成別的角色，或標成 ✕（這個框是錯的）" });
+        tag.onclick = (e) => { e.stopPropagation(); cycleBox(f, k); };
+        pic.append(el("div", { className: "box" + (owner.wrong ? " wrong" : owner.fixed ? " fixed" : ""),
+          style: `left:${x1}%;top:${y1}%;width:${x2 - x1}%;height:${y2 - y1}%;border-color:${color}` }, tag));
+      });
       strip.append(el("figure", { onclick: () => seek(f.time), title: "點一下讓影片停在這裡" },
         pic, el("figcaption", { textContent: fmt(f.time) + " s" })));
     }

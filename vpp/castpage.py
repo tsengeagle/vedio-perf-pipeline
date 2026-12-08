@@ -26,10 +26,22 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
                    for fid, ts in (s.get("frames") or {}).items()],
     } for s in scanned["shots"]]
     said = {s["shot"]: s.get("present") or [] for s in scanned["shots"]}
+    marks: dict[str, str] = {}
     if review is not None:
         characters = [{"id": c["id"], "desc": c["desc"], "minor": c["minor"], "frame": c.get("frame"),
                        "origin": c.get("origin") or []} for c in review["characters"]]
         confirmed = {s["shot"]: s["present"] for s in review["shots"]}
+        # What the person said about a box, where it differs from the character that stands for the scan's label.
+        stands_for = {label: c["id"] for c in characters for label in c["origin"]}
+        verdicts = {(b["frame"], tuple(b["box"])): b for b in review.get("boxes") or []}
+        for shot in shots:
+            for frame in shot["frames"]:
+                for i, box in enumerate(frame["boxes"]):
+                    verdict = verdicts.get((frame["id"], tuple(box["box"])))
+                    if verdict and verdict["wrong"]:
+                        marks[f"{frame['id']}#{i}"] = "x"
+                    elif verdict and verdict["id"] and verdict["id"] != stands_for.get(box["id"]):
+                        marks[f"{frame['id']}#{i}"] = verdict["id"]
         present = [{"shot": s["shot"], "ok": s["shot"] in confirmed,
                     "present": [{"id": p["id"], "position": p["position"], "appearance": ""}
                                 for p in confirmed.get(s["shot"], [])]} for s in shots]
@@ -51,6 +63,7 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
         "shots": shots,
         "characters": characters,
         "present": present,
+        "marks": marks,
     }
     # A new scan or a newly saved review gets a fresh browser-side draft instead of a stale one.
     data["stamp"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
