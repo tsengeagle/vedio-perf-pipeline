@@ -78,6 +78,33 @@ def test_full_run_produces_evidence_backed_output(clip, server, tmp_path):
     assert "Beat 002" in text and "keyframes/F0005_0003.00s.png" in text
 
 
+def test_a_character_first_seen_in_a_later_window_joins_the_roster(clip, server, tmp_path):
+    def window(characters):
+        def answer(req):
+            ids = req["frame_ids"]
+            return reply(json.dumps({
+                "characters": characters, "shot_cuts": [], "summary": "s",
+                "beats": [{"start_frame": ids[0], "end_frame": ids[-1], "desc": "d", "keyframes": []}],
+            }))
+        return answer
+
+    # 6 frames, 2 per call, 1 frame overlap -> several windows; the second person appears in the second.
+    server.script = [
+        window([{"id": "A", "desc": "red shirt"}]),
+        window([{"id": "a", "desc": "reworded"}, {"id": "b", "desc": "blue coat"}]),
+    ]
+    server.behaviour = window([{"id": "A", "desc": "red shirt"}])
+    run_dir, _ = go(clip, make_cfg(server, llm={"max_frames_per_call": 2}), tmp_path)
+    first, second, third = (r["user_text"] for r in server.requests[:3])
+    assert "已知角色" not in first
+    assert "A：red shirt" in second and "使用新的代號 B" in second
+    # The first description of a label is the one every later window sees.
+    assert "A：red shirt" in third and "B：blue coat" in third and "使用新的代號 C" in third
+    assert "reworded" not in third
+    assert load(run_dir, "observation.json")["characters"] == [
+        {"id": "A", "desc": "red shirt"}, {"id": "B", "desc": "blue coat"}]
+
+
 def test_rerun_resumes_without_calling_the_model(clip, server, tmp_path):
     first, _ = go(clip, make_cfg(server), tmp_path)
     calls = len(server.requests)
