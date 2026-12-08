@@ -20,6 +20,8 @@ macOS、Linux 或改用 Ollama 時，流程相同，只有「準備模型」那�
 安裝 → 準備模型 → 寫設定檔 → 準備影片 → 檢查環境 → 執行 → 看結果 → 收尾
 ```
 
+> 第 0–10 節記錄的是 2026-12-07 第一次執行，用的是當時的模型與流程。2026-12-08 之後建議的做法多了「角色覆核」「逐人觀察」與「描述覆核」，**要處理一支新影片請直接看第 11 節**；安裝、準備模型與剪片的細節仍然參照第 0–4 節。
+
 ## 0. 安裝（只做一次）
 
 ```powershell
@@ -393,5 +395,204 @@ vpp run <資料夾> --config config.yaml --full
 ```
 
 每支影片各自產生自己的輸出資料夾，彼此獨立。
+
+## 11. 目前建議的流程：一支新影片從標註到描述覆核
+
+這一節是 2026-12-08 在 clip02 上實際走過的流程。和前面各節的差別是：模型先認角色，由你確認誰是誰、每個鏡頭有誰在場，之後模型才逐人描述；最後由你逐筆判定描述對不對。
+
+整體順序：
+
+```text
+載入模型 → 設定 → 剪片 → 標註 → 登記 → 執行（停在角色覆核）→ 角色覆核 → 再執行 → 評分 → 描述覆核 → 再評分 → 提交
+```
+
+人要動手的有三處：標註（11.3）、角色覆核（11.6）、描述覆核（11.9）。以 35 秒的片段來說，模型執行合計約 10 分鐘。
+
+下面用 `clipNN` 代表新片段的名稱，請換成你取的名字；`$V` 代表影片所在的資料夾。
+
+```powershell
+$V = "$HOME\videos\tears-of-steel"
+```
+
+### 11.1 載入模型
+
+```powershell
+lms server start
+lms load qwen3-vl-8b-instruct-abliterated -c 16384 --parallel 1 --gpu max --identifier qwen3-vl-8b-instruct-abliterated -y
+lms ps
+```
+
+確認 `CONTEXT` 是 16384、`PARALLEL` 是 1。重開機或關掉 LM Studio 之後要重做。
+
+執行期間請關掉用不到的程式與瀏覽器分頁：8 GB VRAM、32 GB RAM 的機器在模型載入後記憶體很緊，不夠時執行會被中斷（中斷後再跑同一個指令會接續，不會重做）。
+
+### 11.2 設定
+
+`config.yaml` 需要有這幾項：
+
+```yaml
+llm:
+  model: "qwen3-vl-8b-instruct-abliterated"
+
+beats:
+  unit: "phase"          # 把相鄰區間併成 beat
+  similarity: 0.5
+  max_seconds: 15
+
+observe:
+  per_person: true       # 逐人觀察：對在場的每個人各問一筆
+```
+
+`cast.scan`、`cast.boxes`、`cast.review` 預設都是開的，不用寫。其餘欄位照第 2 節。
+
+改設定（模型、取樣、提示詞模式等）等於一次新的執行：會開新的執行目錄，角色要重新掃描、重新覆核。
+
+### 11.3 剪片
+
+照第 3.3 節用縮圖總表挑段落、用 ffmpeg 剪出來。建議 20–40 秒、兩個角色。
+
+```powershell
+vpp sheet $V\tears_of_steel_720p.mov --fps 2
+ffmpeg -ss <起點秒數> -i $V\tears_of_steel_720p.mov -t <長度秒數> -c:v libx264 -crf 18 -c:a aac $V\clipNN.mp4
+vpp probe $V\clipNN.mp4
+```
+
+### 11.4 標註
+
+從 repo 根目錄執行：
+
+```powershell
+vpp annotate $V\clipNN.mp4
+```
+
+用 Chrome 或 Edge 開啟 `$V\clipNN_annotate\index.html`，確認剪接點、標 beat，存成 `golden\clipNN.yaml`。操作細節見 [`golden/README.md`](../golden/README.md)。
+
+兩件事請在這一步就決定：
+
+- **角色代號。** 誰是 A、誰是 B，寫在每個 beat 的說明裡（例如「A 起身」）。之後的角色覆核要用同一組代號。
+- **beat 的粒度。** 角色有比較明顯的動作，或角色之間有互動，才算一個 beat；動作少的鏡頭用一個長 beat 描述；出現太短的次要角色可以不標。
+
+說明請寫你在畫面上看到的事。事後發現寫得不準可以改，重新產生標註頁會把已存的內容讀回來。
+
+### 11.5 登記並檢查
+
+在 `golden\manifest.yaml` 加一筆：
+
+```yaml
+  - id: clipNN
+    path: ~/videos/tears-of-steel/clipNN.mp4
+    sha256: <先留空，下一個指令會印出來>
+    source: "來源、時間範圍與授權"
+```
+
+```powershell
+vpp golden check golden
+```
+
+把印出來的 sha256 貼回 `manifest.yaml`，再執行一次，直到全部 PASS。
+
+### 11.6 執行到角色覆核
+
+```powershell
+vpp run $V\clipNN.mp4 --config config.yaml
+```
+
+這次不加 `--full`：先確認觀察的品質，生成卡與短文之後再做。
+
+程式會偵測剪接點、逐鏡頭認角色、逐張影格問方框，然後停下來（結束碼 3），印出三行指示，其中有覆核頁與存檔的完整路徑：
+
+```text
+$V\clipNN_output\run-<指紋>\cast_review.html     覆核頁
+$V\clipNN_output\run-<指紋>\cast_review.json     存檔位置
+```
+
+用 Chrome 或 Edge 開啟 `cast_review.html`。
+
+**上半部：全片的角色**
+
+- 改外觀描述，寫到你自己能分辨兩個人為止。
+- **把代號調成和標註一致。** 模型給的代號是照出現順序排的，常常和你標註時用的相反；在代號的下拉選單選另一個代號，兩個角色就會互換。
+- 模型把同一個人認成兩個角色時，用「其實是同一個人，併入…」。
+- 路人或一閃而過的人勾「次要」，就不會進描述。
+
+**下半部：每個鏡頭**
+
+- 每個鏡頭列出在場的人。認錯就改、多列就移除、漏掉就按「新增在場的人」。
+- 影格上的方框是模型認為每個人所在的位置。框錯了就點框左上角的代號：每點一下換成下一個角色，最後是 ✕（框到的不是人，或位置不對）。
+- **模型漏掉的人，直接在影格上按住滑鼠拖出方框**（雙線框），他會自動加進這個鏡頭的在場名單。背景裡又小又暗的人最容易被漏掉，請每個鏡頭都看一下背景。
+- 存檔時沒有標成 ✕ 的方框，都視為你確認過的位置，會連同時間一起告訴模型。所以錯的框一定要改掉或標成 ✕。
+- 每個鏡頭確認後按「確認」；全部確認才能存檔。
+
+按「儲存」。第一次要在對話框選檔案：按頁面上的「複製路徑」，貼到對話框的檔名欄。
+
+在場名單漏了誰，後面就不會寫到誰，這一步值得多花一點時間。
+
+### 11.7 再執行一次
+
+同一個指令：
+
+```powershell
+vpp run $V\clipNN.mp4 --config config.yaml
+```
+
+這次會讀你存的角色覆核，接著逐人觀察、合併成 beat。35 秒的片段約 6 分鐘。
+
+之後修改角色覆核再執行，只會重做觀察與之後的步驟，角色掃描不重跑。要修改時重新開啟同一個 `cast_review.html`（先重新整理頁面），改完存檔。
+
+結果在同一個執行目錄：
+
+| 檔案 | 內容 |
+|---|---|
+| `report.md` | 每個 beat 的時間、主動者、描述與關鍵幀 |
+| `observation.json` | 同樣的內容，給評分用 |
+| `health.json` | 每個區間的狀態；`segments_by_status` 應該全部是 OK |
+
+### 11.8 評分
+
+```powershell
+vpp eval score --golden golden\clipNN.yaml --pred $V\clipNN_output\run-<指紋>\observation.json --out $V\clipNN_output\eval --video $V\clipNN.mp4 --reviews golden\reviews\clipNN.yaml
+```
+
+會印出剪接點與 beat 的命中率、主動者正確率，並產生描述覆核頁 `$V\clipNN_output\eval\review.html`。
+
+如果印出一行 `labels: the run's A is the annotation's B ...`，表示角色覆核的代號和標註相反。分數不受影響，覆核頁也會改用標註的代號顯示；但最好回到 11.6 把代號調一致再跑，之後看報告才不會混淆。
+
+各指標的定義見 [`golden/README.md`](../golden/README.md)。
+
+### 11.9 描述覆核
+
+用 Chrome 或 Edge 開啟 `review.html`。**如果這個頁面之前就開著，先重新整理**：每次評分都會重新產生頁面，舊分頁上的內容可能已經不是最新的結果。
+
+每一筆把你的標註、模型的描述與關鍵幀並排：
+
+- 按 `1` 正確、`2` 部分、`3` 錯誤；`P` 播放這一段影片；`N` 寫備註。
+- 只判斷描述和畫面是否相符，不用在意措辭。**正確**：主要動作、誰做的、方向都對。**部分**：有對有錯，或漏了重點。**錯誤**：主要動作不對，或寫了畫面上沒有的事。
+- 判為部分或錯誤時，請在備註寫下實際是什麼（例如「A 是從仰臥的姿勢起身」）。這些備註是之後改進的依據。
+
+按「儲存」寫回 `golden\reviews\clipNN.yaml`，然後再執行一次 11.8 的指令，`description_correct_rate` 才會算出來。
+
+一筆判定只對完全相同的描述文字有效。重跑之後模型寫出不同的文字，就要重新判定那幾筆。
+
+### 11.10 提交
+
+把這三個檔案開 PR 提交：
+
+```text
+golden\clipNN.yaml
+golden\manifest.yaml
+golden\reviews\clipNN.yaml
+```
+
+### 11.11 遇到狀況時
+
+| 現象 | 處理 |
+|---|---|
+| 執行到一半停住或被中斷 | 再執行同一個指令，會從沒做完的地方接續 |
+| 執行印出 `[paused] the cast scan is done and needs your review` | 正常。照 11.6 覆核角色並存檔，再執行同一個指令 |
+| 執行說角色覆核檔的鏡頭和這次執行不符 | 剪接點變了（例如改了 `scene_threshold`）。重新開啟這次執行的 `cast_review.html` 再存一次 |
+| 覆核頁不能直接寫檔 | 瀏覽器不支援時會改成下載，請把下載的檔案移到頁面顯示的路徑 |
+| 描述覆核頁上每一筆的角色都和標註相反 | 代號不一致，見 11.8 |
+| 某個人在某個鏡頭完全沒被寫到 | 該鏡頭的在場名單沒有他，回到 11.6 補上 |
+| 區間出現 FAILED 或 INVALID | 看執行目錄的 `segments\sNNNN.json` 的 `detail` |
 
 遇到問題時，README 的「常見狀況」與 `docs/HANDOVER.md` 第 9.1 節有對照表。
