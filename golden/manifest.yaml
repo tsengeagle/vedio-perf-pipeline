@@ -1,0 +1,7 @@
+videos:
+  - id: clip02
+    path: ~/videos/tears-of-steel/clip02.mp4
+    sha256: 1b91a2ffc1fd3f89d7e4d516fb30a48369d9589507f07a964f6db235d62c550e
+    # 影片的授權依使用者於 2026-12-08 查閱 https://mango.blender.org/sharing/ 的結果；
+    # 確切的授權版本與署名寫法以該頁為準。原聲帶另依隨片的 copyright.txt 為 CC BY-ND 3.0。
+    source: "Tears of Steel (Blender Foundation, mango.blender.org) 720p 版 117.0s–152.5s 的片段；創用 CC 授權，見 https://mango.blender.org/sharing/"

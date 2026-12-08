@@ -1,0 +1,84 @@
+# 人工覆核檔：逐筆判定模型描述是否正確。
+# verdict: correct | partial | wrong（留空表示待覆核）
+# errors（選填）: direction, body_part, contact, expression, gaze, order, invented, missing
+# 註解請寫在 comment 欄位；本檔由 vpp eval score 重寫，行內 # 註解不會保留。
+video: clip02
+entries:
+- key: 3f170e367c9a
+  gold_start: 0.0
+  gold_note: B持槍瞄準遠方
+  pred_start: 0.0
+  pred_desc: A 用一挺機槍瞄准，頭部微微前傾，眼睛看向目標方向。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0001_0000.00s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0003_0001.00s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0005_0002.00s.png
+  verdict: correct
+  errors: []
+  comment: ''
+- key: e0001cada6f2
+  gold_start: 2.875
+  gold_note: 近景躺臥A起身，轉頭看向遠景持槍B
+  pred_start: 2.875
+  pred_desc: A和B均保持靜態，視線方向一致。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0006_0002.88s.png
+  verdict: wrong
+  errors:
+  - direction
+  - body_part
+  - gaze
+  - order
+  comment: A有起身的動作，模型沒有觀測到
+- key: f0167648d084
+  gold_start: 17.917
+  gold_note: A緩緩搖頭
+  pred_start: 18.417
+  pred_desc: A 坐在柵欄後方，B 坐在畫面左側。A 的臉部表情看不清晰。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0061_0018.42s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0069_0020.42s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0073_0022.42s.png
+  verdict: partial
+  errors:
+  - order
+  - missing
+  comment: A坐在床上，柵欄在遠景，B倚在柵欄旁
+- key: a0af93347802
+  gold_start: 26.292
+  gold_note: A抓繩子跳出鏡頭
+  pred_start: 26.792
+  pred_desc: A 起身並向前傾身，雙手握住繩索；B 保持坐姿，頭部略微轉向 A 的方向。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0081_0026.79s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0083_0027.79s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0084_0028.29s.png
+  verdict: correct
+  errors: []
+  comment: ''
+- key: dbb67ec0d067
+  gold_start: 28.792
+  gold_note: B抓起飲料喝一口
+  pred_start: 29.292
+  pred_desc: A 保持視線直視前方，臉部表情變化不明顯。B 看向 A 的方向。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0086_0029.29s.png
+  verdict: wrong
+  errors:
+  - gaze
+  - invented
+  comment: 畫面上只有一個角色
+- key: 4f50027480a3
+  gold_start: 33.583
+  gold_note: B繼續瞄準
+  pred_start: 33.292
+  pred_desc: A 和 B 均處於昏暗的船艙內，A 擁有武器且臉部表情緊張，B 的姿態和表情與 A 相同。
+  keyframes:
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0102_0033.29s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0104_0034.29s.png
+  - ../../../../Videos/tears-of-steel/clip02_present/run-520471ebc569/keyframes/F0105_0034.79s.png
+  verdict: wrong
+  errors:
+  - gaze
+  - invented
+  comment: 畫面只有一個角色
