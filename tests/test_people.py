@@ -129,3 +129,18 @@ def test_the_roster_says_where_a_person_was_confirmed_to_be():
                               [{"id": "A", "desc": "old"}, {"id": "B", "desc": "young"}], {"B": ["1.00s 畫面右側", "3.00s 畫面中央"]})
     assert "- B（位置不明）：young" in text and "人工確認過他在這個鏡頭中的位置（之後可能移動）：1.00s 畫面右側；3.00s 畫面中央" in text
     assert text.count("人工確認") == 1
+
+
+def test_a_person_said_to_move_from_a_state_to_the_same_state_is_holding_still():
+    same = "從蹲伏在地面，身體前傾，頭部朝向畫面右方，雙手放在膝蓋上，變成蹲伏在地面，身體前傾，頭部朝向畫面右方，雙手放在膝蓋上。"
+    assert people.unchanged(same) == "維持蹲伏在地面，身體前傾，頭部朝向畫面右方，雙手放在膝蓋上。"
+    assert people.unchanged("從趴在地面上、身體前傾、右手持槍指向畫面右方的狀態，變成趴在地上、身體前傾、右手持槍指向畫面右方。") == "維持趴在地上、身體前傾、右手持槍指向畫面右方。"
+    # One word apart can be the whole movement.
+    assert people.unchanged("從站立軀幹微傾頭部轉向左側右手放於身側，變成站立軀幹微傾頭部轉向右側右手放於身側。") is None
+    assert people.unchanged("從站立姿勢轉為蹲伏，頭部持續朝畫面右側。") is None
+    assert people.unchanged("維持趴伏姿勢，持續瞄準。") is None
+    frames = {"F0001": 0.0, "F0002": 0.5}
+    value = {"people": [{"who": "A", "moves": True, "desc": same, "start_frame": "F0001", "end_frame": "F0002", "end_state": "蹲伏"}],
+             "contact": "", "camera": "", "setting": ""}
+    beat = people.to_observation(value, frames, [{"id": "A", "position": ""}], [{"id": "A", "desc": "old"}]).beats[0]
+    assert beat.movers == [] and beat.initiator is None and beat.desc.startswith("A：維持蹲伏")

@@ -7,6 +7,7 @@ is then read off the frames the entries name instead of being asked.
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, create_model
@@ -41,6 +42,37 @@ def plain(text: str, frames: dict[str, float]) -> str:
     return _FRAME_ID.sub(lambda m: f"{frames[m.group(1)]:.1f}s" if m.group(1) in frames else "", text).strip()
 
 
+_CHANGE = re.compile(r"^從(.+?)[，,；;、\s]*(?:變成|轉為|變為|轉變為|轉成)(.+)$", re.S)
+_FILLER = re.compile(r"的狀態|的姿勢|狀態|姿勢|[\s，,。；;、：:]")
+SAME_STATE = 0.8
+_DIRECTIONS = set("左右上下前後內外正側")
+
+
+def _pairs(text: str) -> set[str]:
+    text = _FILLER.sub("", text)
+    return {text[i:i + 2] for i in range(len(text) - 1)} or {text}
+
+
+def unchanged(desc: str) -> Optional[str]:
+    """A description that says "from X to X" is of someone holding still: return it as a held pose, else None.
+
+    The model sometimes answers that a person moves and then describes the same state before and after;
+    taken at its word, that cuts a beat where nothing happens.
+    """
+    match = _CHANGE.match(desc.strip())
+    if not match:
+        return None
+    before, after = _pairs(match.group(1)), _pairs(match.group(2))
+    if len(before & after) / len(before | after) < SAME_STATE:
+        return None
+    # Nearly the same words can still be a movement: "head to the left" against "head to the right".
+    one, other = _FILLER.sub("", match.group(1)), _FILLER.sub("", match.group(2))
+    differing = "".join(one[a:b] + other[c:d] for tag, a, b, c, d in SequenceMatcher(None, one, other).get_opcodes() if tag != "equal")
+    if set(differing) & _DIRECTIONS:
+        return None
+    return "維持" + match.group(2).strip()
+
+
 def roster_text(rules: str, present: list[dict], characters: list[dict], places: Optional[dict] = None) -> str:
     """Who is in the shot. `places` adds where a person confirmed each of them to be, and at which moment."""
     desc = {c["id"]: c["desc"] for c in characters}
@@ -71,7 +103,10 @@ def to_observation(value: dict, frames: dict[str, float], present: list[dict], c
             entries.append({"who": p["id"], "moves": False, "desc": UNREPORTED, "start": 0, "end": len(ids) - 1, "end_state": ""})
             continue
         start, end = sorted((order[person["start_frame"]], order[person["end_frame"]]))
-        entries.append({"who": p["id"], "moves": person["moves"], "desc": plain(person["desc"], frames), "start": start,
+        desc, held = plain(person["desc"], frames), None
+        if person["moves"]:
+            held = unchanged(desc)
+        entries.append({"who": p["id"], "moves": person["moves"] and held is None, "desc": held or desc, "start": start,
                         "end": end, "end_state": plain(person["end_state"], frames)})
     movers = sorted((e for e in entries if e["moves"]), key=lambda e: e["start"])
     first = movers[0]["start"] if movers else 0
