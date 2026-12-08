@@ -6,3 +6,5 @@ workspace/
 config.yaml
 *_output/
 *_sheet/
+*_annotate/
+.vpp-ui.json

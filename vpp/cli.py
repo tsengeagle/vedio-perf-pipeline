@@ -356,6 +356,10 @@ def _parser() -> argparse.ArgumentParser:
                    "default: golden/<video name>.yaml")
     a.add_argument("--out", default=None, help="default: <video name>_annotate next to the video")
     a.add_argument("--threshold", type=float, default=0.3, help="scene change score for the suggested cuts")
+    u = sub.add_parser("ui", help="local web interface: run the steps and do the annotation and reviews in one place")
+    u.add_argument("--config", default="config.yaml")
+    u.add_argument("--port", type=int, default=8770)
+    u.add_argument("--no-browser", action="store_true", help="do not open the browser")
     g = sub.add_parser("golden", help="golden set tools").add_subparsers(dest="sub", required=True)
     g.add_parser("check", help="validate manifest and annotations").add_argument("dir", nargs="?", default="golden")
     e = sub.add_parser("eval", help="score output against the golden set").add_subparsers(dest="sub", required=True)
@@ -427,6 +431,9 @@ def main(argv: list[str] | None = None) -> int:
             out = Path(args.out) if args.out else video.with_name(video.stem + "_sheet")
             print(f"written: {build_sheet(video, out, args.fps)}")
             return 0
+        if args.cmd == "ui":
+            from .ui import serve
+            return serve(Path.cwd(), Path(args.config), args.port, not args.no_browser)
         if args.cmd == "annotate":
             video = Path(args.video)
             golden_path = Path(args.golden) if args.golden else Path("golden") / f"{video.stem}.yaml"

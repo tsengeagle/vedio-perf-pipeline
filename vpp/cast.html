@@ -94,6 +94,27 @@ code{font:13px ui-monospace,monospace;word-break:break-all}
 </datalist>
 <script>
 const DATA = __DATA__;
+// Opened through `vpp ui`: the server holds the files, so saving needs no dialog and pictures and video come over http.
+const UI = window.VPP_UI || null;
+function viaUi(src) {
+  if (!UI || !src) return src;
+  if (src.startsWith("file:")) return "/file?path=" + encodeURIComponent(src);
+  return /^([a-z]+:|[/])/i.test(src) ? src : UI.files + src;
+}
+async function saveToUi(text, done) {
+  try {
+    const res = await fetch(UI.save, { method: "POST", headers: { "X-VPP": "1" }, body: text });
+    const out = await res.json();
+    if (!res.ok) return flash("沒有存成：" + out.error);
+    flash("已儲存到 " + out.saved + (done || ""));
+  } catch (e) { flash("沒有存成：連不上 vpp ui，請確認它還在執行"); }
+}
+if (UI) addEventListener("DOMContentLoaded", () => {
+  const back = document.createElement("a");
+  back.href = UI.back; back.textContent = "← 回總覽";
+  back.style.cssText = "position:fixed;right:14px;bottom:10px;z-index:50;background:#2a2e34;border:1px solid #4a505a;border-radius:6px;padding:4px 10px;color:#e8e8e8;text-decoration:none";
+  document.body.append(back);
+});
 const LABELS = DATA.labels;
 const COLORS = ["#ff5a5a", "#4fd0ff", "#ffd23f", "#7be07b", "#ff8ad8", "#ffa040", "#b39cff", "#e0e0e0"];
 const KEY = "vpp-cast:" + DATA.target + ":" + DATA.stamp;
@@ -311,6 +332,7 @@ function handles(mode, action) {
   });
 }
 function saveHint() {
+  if (UI) { $("saveHint").textContent = "儲存會直接寫到上面的位置，不用選檔案。"; return; }
   $("saveHint").textContent = !window.showSaveFilePicker ? "這個瀏覽器不能直接寫檔，儲存時會下載檔案，請自行移到上面的位置。"
     : saveHandle ? `已記住檔案 ${saveHandle.name}，儲存時直接覆寫，不會再問位置。`
     : "第一次儲存要在對話框裡選上面這個位置（瀏覽器不允許網頁自己寫入指定路徑）；可按「複製路徑」後貼到對話框的檔名欄。";
@@ -330,6 +352,7 @@ async function save() {
   if (errors.length) return flash("還不能存：" + errors[0][1]);
   const text = toJson();
   const done = "；重新執行同一個 vpp run 指令，管線會接著往下跑";
+  if (UI) return saveToUi(text, "；回總覽按「接著執行」");
   try {
     if (!saveHandle && window.showSaveFilePicker) {
       const kept = await handles("readonly", (store) => store.get(DATA.target));
@@ -400,7 +423,7 @@ function renderChars() {
     box.append(el("div", { className: "item" },
       el("div", { className: "row" },
         el("span", { className: "badge" + (c.minor ? " minor" : ""), textContent: c.id }),
-        ref ? el("img", { className: "face", src: ref.src, title: `${fmt(ref.time)} 秒，點一下跳到這裡`, onclick: () => seek(ref.time) }) : null,
+        ref ? el("img", { className: "face", src: viaUi(ref.src), title: `${fmt(ref.time)} 秒，點一下跳到這裡`, onclick: () => seek(ref.time) }) : null,
         desc),
       el("div", { className: "row" },
         el("span", { className: "hint", textContent: "代號" }), pickLabel(c.id, [...LABELS], (to) => relabel(c, to)),
@@ -419,7 +442,7 @@ function renderShots() {
     const info = DATA.shots[i];
     const strip = el("div", { className: "frames" });
     for (const f of info.frames) {
-      const pic = el("div", { className: "pic" }, el("img", { src: f.src, loading: "lazy", alt: f.id }));
+      const pic = el("div", { className: "pic" }, el("img", { src: viaUi(f.src), loading: "lazy", alt: f.id }));
       f.boxes.forEach((b, k) => {
         const owner = boxOwner(f, k);
         const color = owner.id ? COLORS[LABELS.indexOf(owner.id) % COLORS.length] : "#9aa0aa";
@@ -485,7 +508,7 @@ function tick() {
 }
 
 // ---- wiring ----
-v.src = DATA.video;
+v.src = UI ? UI.video : DATA.video;
 $("dur").textContent = fmt(DATA.duration);
 $("target").textContent = DATA.target;
 $("save").onclick = save;
