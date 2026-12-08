@@ -123,6 +123,27 @@ MAX_SPLIT_DEPTH = 2
 MIN_FRAMES_TO_SPLIT = 4
 
 
+ROSTER_LABELS = "ABCDEFGH"
+
+
+def extend_roster(roster: list[dict], reported: list[dict]) -> list[dict]:
+    """Add characters whose label is new. A known label keeps its first description, so the
+    roster stays the same for every later window even when the model rewords it."""
+    known = {c["id"].strip().upper() for c in roster}
+    merged = list(roster)
+    for character in reported:
+        label = character["id"].strip().upper()
+        if label and label not in known:
+            known.add(label)
+            merged.append({"id": label, "desc": character["desc"]})
+    return merged
+
+
+def next_label(roster: list[dict]) -> Optional[str]:
+    known = {c["id"].strip().upper() for c in roster}
+    return next((label for label in ROSTER_LABELS if label not in known), None)
+
+
 def _merge_halves(first: Observation, second: Observation, shared: str) -> Observation:
     """Join two half-window observations that overlap by one frame."""
     starts = {b.start_frame.strip().upper() for b in first.beats}
@@ -131,7 +152,10 @@ def _merge_halves(first: Observation, second: Observation, shared: str) -> Obser
         if not (b.start_frame.strip().upper() == shared and shared in starts)  # reported by both halves
     ]
     return Observation(
-        characters=first.characters or second.characters,
+        characters=first.characters + [
+            c for c in second.characters
+            if c.id.strip().upper() not in {known.id.strip().upper() for known in first.characters}
+        ],
         setting=first.setting or second.setting,
         shot_cuts=first.shot_cuts + second.shot_cuts,
         beats=first.beats + later,
@@ -274,7 +298,9 @@ def _user_text(
     if inside:
         lines += ["", "### 已偵測到的剪接點（beat 不得跨越）"] + inside
     if characters:
-        lines += ["", "### 已知角色（沿用代號）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
+        spare = next_label(characters)
+        rule = "同一個人沿用同一個代號" + (f"；畫面中的人不符合其中任何一位時，使用新的代號 {spare}" if spare else "")
+        lines += ["", f"### 已知角色（{rule}）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
     if previous:
         lines += ["", "### 前一區間結束時的狀態", previous]
     fmt = lambda entries: [f"[{e['start']:.2f}s - {e['end']:.2f}s] {e['text']}" for e in entries]  # noqa: E731
@@ -343,7 +369,7 @@ def run(
             store.write_json(cache, record)
         records.append(record)
         if record["status"] == llm.OK:
-            characters = characters or record["observation"]["characters"]
+            characters = extend_roster(characters, record["observation"]["characters"])
             previous = record["observation"]["summary"] or previous
             setting = setting or record["observation"].get("setting", "")
 
