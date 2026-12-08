@@ -37,6 +37,7 @@ h2:first-child{margin-top:0}
 img.face{height:64px;border-radius:4px;cursor:pointer}
 .said{color:#a0a6b0;font-size:13px;flex-basis:100%;margin-left:4px}
 .person{border-top:1px dashed #3a3f47;padding-top:4px}
+.person select{flex:2;min-width:220px;max-width:100%;text-overflow:ellipsis}
 #problems{margin:6px 0;padding:0;list-style:none}
 #problems li{padding:4px 8px;border-radius:6px;margin:3px 0;background:#3a2a12;color:#ffd080}
 #problems li.err{background:#3f1a1a;color:#ff9a9a}
@@ -51,7 +52,7 @@ code{font:13px ui-monospace,monospace;word-break:break-all}
     <p class="hint">點右邊任一張影格，影片會停在那個時間；按「播放這個鏡頭」只播該鏡頭。<kbd>空白鍵</kbd> 播放／暫停。</p>
     <h2>怎麼覆核</h2>
     <p class="hint">模型已經逐鏡頭認過一次人。請做兩件事：</p>
-    <p class="hint">1.「角色」：確認整支影片有哪些人。兩個代號其實是同一個人就用「合併到」；代號想換（例如讓年長者是 A）就改「代號」，兩個角色會互換；只是路人就勾「次要」，後面的描述不會寫到他。</p>
+    <p class="hint">1.「角色」：確認整支影片有哪些人。兩個代號其實是同一個人就用「併入」，留下的是對方的描述；代號想換（例如讓年長者是 A）就改「代號」，兩個角色會互換；只是路人就勾「次要」，後面的描述不會寫到他。</p>
     <p class="hint">2.「鏡頭」：每個鏡頭確認在場的人對不對。認錯就改「是誰」，漏掉就按「新增在場的人」，多列就按「移除」。對了按「確認」。</p>
     <p class="hint">全部確認後按「儲存」，再重新執行同一個 <code>vpp run</code> 指令，管線會用你確認的結果接著往下跑。</p>
   </div>
@@ -136,6 +137,8 @@ function relabel(c, to) {
   changed();
 }
 function mergeInto(c, to) {
+  const target = state.characters.find((x) => x.id === to);
+  if (!confirm(`把 ${c.id} 併入 ${to}：${c.id} 出現的鏡頭都改成 ${to}，並保留 ${to} 的描述「${target.desc.trim()}」；${c.id} 的描述「${c.desc.trim()}」會丟掉。繼續？`)) return;
   for (const s of state.shots) {
     const already = s.present.some((p) => p.id === to);
     s.present = s.present.filter((p) => !(p.id === c.id && already));
@@ -271,11 +274,13 @@ function btn(text, cls, onclick, title) { return el("button", { textContent: tex
 function pickLabel(value, options, onchange, lead) {
   const box = el("select");
   if (lead) box.append(el("option", { textContent: lead, value: "" }));
-  for (const o of options) box.append(el("option", { textContent: o, value: o }));
+  for (const o of options) box.append(el("option", Array.isArray(o) ? { value: o[0], textContent: o[1] } : { value: o, textContent: o }));
   box.value = value;
   box.onchange = () => { if (box.value) onchange(box.value); };
   return box;
 }
+// A label alone says little in a list: every choice of a character shows the description next to it.
+const named = (c) => [c.id, `${c.id}　${c.desc.trim() || "（還沒有描述）"}`];
 function renderChars() {
   const box = $("chars");
   box.replaceChildren();
@@ -287,10 +292,11 @@ function renderChars() {
     const desc = el("input", { type: "text", value: c.desc, placeholder: "能在其他鏡頭認出他的外觀：年紀、頭髮、鬍子、服裝" });
     desc.dataset.desc = c.id;
     desc.oninput = () => { c.desc = desc.value; changed(false); };
+    desc.onchange = () => render();  // the lists that name this character show the new description
     const minor = el("input", { type: "checkbox", checked: !!c.minor });
     minor.onchange = () => { c.minor = minor.checked; changed(); };
     const n = sightings(c.id);
-    const others = ids().filter((id) => id !== c.id);
+    const others = state.characters.filter((x) => x !== c).map(named);
     box.append(el("div", { className: "item" },
       el("div", { className: "row" },
         el("span", { className: "badge" + (c.minor ? " minor" : ""), textContent: c.id }),
@@ -300,7 +306,7 @@ function renderChars() {
         el("span", { className: "hint", textContent: "代號" }), pickLabel(c.id, [...LABELS], (to) => relabel(c, to)),
         el("label", {}, minor, " 次要（不進描述）"),
         el("span", { className: "hint", textContent: n ? `出現在 ${n} 個鏡頭` : "沒有出現在任何鏡頭" }),
-        others.length ? pickLabel("", others, (to) => mergeInto(c, to), "合併到…") : null,
+        others.length ? pickLabel("", others, (to) => mergeInto(c, to), "其實是同一個人，併入…") : null,
         btn("刪除", "", () => removeChar(c)))));
   }
 }
@@ -331,11 +337,10 @@ function renderShots() {
       const position = el("input", { type: "text", value: p.position, placeholder: "位置，例如：前景，畫面左側" });
       position.setAttribute("list", "positions");
       position.oninput = () => { p.position = position.value; changed(false); };
-      const known = state.characters.find((c) => c.id === p.id);
       item.append(el("div", { className: "row person" },
         el("span", { className: "hint", textContent: "是誰" }),
-        pickLabel(p.id, ids(), (to) => { p.id = to; changed(); }),
-        el("span", { className: "hint", textContent: known ? (known.desc.length > 16 ? known.desc.slice(0, 16) + "…" : known.desc) : "" }),
+        pickLabel(p.id, state.characters.map(named), (to) => { p.id = to; changed(); }),
+        el("span", { className: "hint", textContent: "位置" }),
         position,
         btn("移除", "", () => { s.present.splice(k, 1); changed(); }),
         p.appearance ? el("span", { className: "said", textContent: "模型在這個鏡頭看到的是：" + p.appearance }) : null));
