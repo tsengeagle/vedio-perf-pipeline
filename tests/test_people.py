@@ -1,0 +1,117 @@
+import json
+import shutil
+
+import pytest
+from pydantic import ValidationError
+
+from fake_llm import FakeLLM, reply
+from test_cast import save_review
+from test_pipeline import go, load, make_cfg
+from test_scenes import three_shots  # noqa: F401  (fixture)
+from vpp import cast, people
+from vpp.config import fingerprint
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+FRAMES = {"F0001": 0.0, "F0002": 0.5, "F0003": 1.0, "F0004": 1.5}
+CAST = [{"id": "A", "desc": "old, white hair"}, {"id": "B", "desc": "young, black hair"}]
+BOTH = [{"id": "A", "position": "前景左"}, {"id": "B", "position": "背景右"}]
+
+
+@pytest.fixture
+def server():
+    fake = FakeLLM()
+    yield fake
+    fake.close()
+
+
+def entry(who, moves, start="F0001", end="F0004", desc=None):
+    return {"who": who, "moves": moves, "desc": desc or f"{who} does something", "start_frame": start, "end_frame": end,
+            "end_state": f"{who} ends"}
+
+
+def answer(*entries, contact=""):
+    return {"people": list(entries), "contact": contact, "camera": "medium", "setting": "a tower at dusk"}
+
+
+def beat(value, present=BOTH):
+    obs = people.to_observation(value, FRAMES, present, CAST)
+    assert len(obs.beats) == 1
+    return obs, obs.beats[0]
+
+
+def test_the_answer_may_only_name_the_people_present_and_frames_that_were_shown():
+    model = people.answer_model(["A"], list(FRAMES))
+    model.model_validate(answer(entry("A", True)))
+    for bad in (entry("B", True), entry("A", True, start="F0009")):
+        with pytest.raises(ValidationError):
+            model.model_validate(answer(bad))
+
+
+def test_whoever_starts_first_is_the_initiator_and_the_beat_spans_all_movement():
+    obs, b = beat(answer(entry("A", True, "F0003", "F0004", "A turns"), entry("B", True, "F0002", "F0003", "B raises the gun")))
+    assert b.initiator == "B" and (b.start_frame, b.end_frame) == ("F0002", "F0004")
+    assert b.desc == "B：B raises the gun；A：A turns"  # in the order they moved
+    assert [(k["frame"], k["role"]) for k in b.keyframes] == [("F0002", "before"), ("F0003", "transition"), ("F0004", "after")]
+    assert obs.summary == "A：A ends；B：B ends" and obs.setting == "a tower at dusk" and b.camera == "medium"
+    assert [c.id for c in obs.characters] == ["A", "B"]
+
+
+def test_starting_on_the_same_frame_leaves_the_initiator_open():
+    _, b = beat(answer(entry("A", True, "F0002"), entry("B", True, "F0002")))
+    assert b.initiator is None
+
+
+def test_a_window_where_nobody_moves_is_still_a_beat_over_the_whole_window():
+    _, b = beat(answer(entry("A", False, desc="A keeps lying"), entry("B", False, desc="B keeps aiming")))
+    assert b.initiator is None and (b.start_frame, b.end_frame) == ("F0001", "F0004")
+    assert b.desc == "A：A keeps lying；B：B keeps aiming"
+
+
+def test_the_one_who_moves_comes_first_and_contact_is_added():
+    _, b = beat(answer(entry("A", False, desc="A sits"), entry("B", True, "F0004", "F0002", "B reaches out"), contact="B 的右手碰到 A 的左肩"))
+    assert b.initiator == "B" and (b.start_frame, b.end_frame) == ("F0002", "F0004")  # frames given backwards are put in order
+    assert b.desc == "B：B reaches out；A：A sits；接觸：B 的右手碰到 A 的左肩" and b.tags == ["contact"]
+
+
+def test_a_person_left_out_or_listed_twice_is_handled_by_the_program():
+    obs, b = beat(answer(entry("B", True, desc="first"), entry("B", True, desc="second")))
+    assert b.desc == f"B：first；A：{people.UNREPORTED}" and b.initiator == "B" and obs.summary == "B：B ends"
+
+
+@needs_ffmpeg
+def test_with_a_confirmed_cast_each_window_is_asked_about_each_person(three_shots, server, tmp_path):  # noqa: F811
+    cfg = make_cfg(server, cast={"scan": True, "boxes": False, "frames_per_shot": 1}, observe={"per_person": True})
+    with pytest.raises(cast.ReviewPending) as pending:
+        go(three_shots, cfg, tmp_path)
+    run_dir = pending.value.target.parent
+    save_review(run_dir, {
+        "characters": [{"id": "A", "desc": "old, white hair"}, {"id": "B", "desc": "young, black hair"}],
+        "shots": [{"shot": 1, "present": [{"id": "B", "position": "前景"}]},
+                  {"shot": 2, "present": [{"id": "A", "position": "前景左"}, {"id": "B", "position": "背景右"}]},
+                  {"shot": 3, "present": []}],  # nobody confirmed here: this shot is observed the old way
+    })
+    run_dir, health = go(three_shots, cfg, tmp_path)
+    assert health["complete"]
+    asked = [r for r in server.requests if r["kind"] in ("people", "observe")]
+    first = next(r for r in asked if "0.00s 至" in r["user_text"])
+    second = next(r for r in asked if "2.00s 至" in r["user_text"])
+    third = next(r for r in asked if "4.00s 至" in r["user_text"])
+    assert (first["kind"], second["kind"], third["kind"]) == ("people", "people", "observe")
+    assert "- B（前景）：young, black hair" in first["user_text"] and "- A（" not in first["user_text"]
+    assert "- A（前景左）：old, white hair" in second["user_text"] and "- B（背景右）：young, black hair" in second["user_text"]
+    assert "MODE_CLOUD_SFW" in second["system"]
+    schema = second["body"]["response_format"]["json_schema"]["schema"]["$defs"]["PersonAction"]["properties"]
+    assert schema["who"]["enum"] == ["A", "B"] and schema["start_frame"]["enum"] == second["frame_ids"]
+    later = [r for r in asked if r["kind"] == "people" and "前一區間結束時的狀態" in r["user_text"]]
+    assert later and "B at rest" in later[0]["user_text"]  # each person's last pose is handed to the next window
+
+    obs = load(run_dir, "observation.json")
+    in_second = [b for b in obs["beats"] if b["shot"] == 2]
+    assert in_second and all(b["initiator"] == "A" and b["desc"] == "A：A acts；B：B acts" for b in in_second)
+    record = load(run_dir, "windows/w0001.json")
+    assert record["people"]["people"][0]["who"] == "B" and record["observation"]["beats"][0]["desc"] == "B：B acts"
+
+
+def test_per_person_observation_is_off_unless_asked_for_and_then_gets_its_own_run(server):
+    plain, per_person = make_cfg(server), make_cfg(server, observe={"per_person": True})
+    assert plain.observe.per_person is False and fingerprint(plain) == fingerprint(per_person)

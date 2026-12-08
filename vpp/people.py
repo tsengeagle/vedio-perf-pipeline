@@ -1,0 +1,97 @@
+"""Per-person observation: with the people of a shot already known, ask what each one does.
+
+Asked for one description of everything, the model mixes the two people up and invents a second
+one. Asked for one entry per known person, it writes about each of them separately. Who moved first
+is then read off the frames the entries name instead of being asked.
+"""
+from __future__ import annotations
+
+from typing import Callable, Literal
+
+from pydantic import BaseModel, ConfigDict, create_model
+
+from . import llm
+from .schema import Observation
+
+UNREPORTED = "（模型沒有回報這個人）"
+
+
+class _Lenient(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+def answer_model(who: list[str], frame_ids: list[str]) -> type[BaseModel]:
+    label = Literal[tuple(who)]  # type: ignore[valid-type]
+    frame = Literal[tuple(frame_ids)]  # type: ignore[valid-type]
+    person = create_model(
+        "PersonAction", __base__=_Lenient,
+        who=(label, ...), moves=(bool, ...), desc=(str, ...), start_frame=(frame, ...), end_frame=(frame, ...),
+        end_state=(str, ...),
+    )
+    return create_model("PeopleObservation", __base__=_Lenient, people=(list[person], ...),
+                        contact=(str, ...), camera=(str, ...), setting=(str, ...))
+
+
+def roster_text(rules: str, present: list[dict], characters: list[dict]) -> str:
+    desc = {c["id"]: c["desc"] for c in characters}
+    lines = [rules, "", "### 這個鏡頭中的人"]
+    lines += [f"- {p['id']}（{p['position'] or '位置不明'}）：{desc[p['id']]}" for p in present]
+    return "\n".join(lines)
+
+
+def to_observation(value: dict, frames: dict[str, float], present: list[dict], characters: list[dict]) -> Observation:
+    """One beat for the window, in the shape the rest of the pipeline reads.
+
+    A window in which nobody moves still gives a beat: a held pose is part of the performance, and
+    neighbouring windows that say the same are merged into one long beat later.
+    """
+    ids = list(frames)
+    order = {fid: i for i, fid in enumerate(ids)}
+    people: dict[str, dict] = {}
+    for person in value["people"]:
+        people.setdefault(person["who"], person)  # the same person listed twice counts once
+    entries = []
+    for p in present:
+        person = people.get(p["id"])
+        if person is None:
+            entries.append({"who": p["id"], "moves": False, "desc": UNREPORTED, "start": 0, "end": len(ids) - 1, "end_state": ""})
+            continue
+        start, end = sorted((order[person["start_frame"]], order[person["end_frame"]]))
+        entries.append({"who": p["id"], "moves": person["moves"], "desc": person["desc"].strip(), "start": start, "end": end,
+                        "end_state": person["end_state"].strip()})
+    movers = sorted((e for e in entries if e["moves"]), key=lambda e: e["start"])
+    first = movers[0]["start"] if movers else 0
+    last = max((e["end"] for e in movers), default=len(ids) - 1)
+    # Who moved first is read off the frames; two people starting on the same frame leave it open.
+    initiator = movers[0]["who"] if movers and (len(movers) == 1 or movers[1]["start"] > first) else None
+    still = [e for e in entries if not e["moves"]]
+    desc = "；".join(f"{e['who']}：{e['desc']}" for e in movers + still)
+    contact = value["contact"].strip()
+    if contact:
+        desc += f"；接觸：{contact}"
+    middle = (first + last) // 2
+    keyframes = [{"frame": ids[i], "role": role, "desc": ""} for i, role in
+                 dict([(first, "before"), (middle, "transition"), (last, "after")]).items()]
+    summary = "；".join(f"{e['who']}：{e['end_state']}" for e in entries if e["end_state"])
+    return Observation.model_validate({
+        "characters": [{"id": c["id"], "desc": c["desc"]} for c in characters],
+        "setting": value["setting"].strip(),
+        "beats": [{
+            "start_frame": ids[first], "end_frame": ids[last], "initiator": initiator,
+            "tags": ["contact"] if contact else [], "desc": desc, "camera": value["camera"].strip(), "keyframes": keyframes,
+        }],
+        "summary": summary,
+    })
+
+
+def observe(cfg, prompt: tuple[str, str], header: str, frames: dict[str, float], images: list, present: list[dict],
+            characters: list[dict], ask_json: Callable, backoff: float) -> dict:
+    """Same result shape as the combined observation, so the caller treats both alike."""
+    system, rules = prompt
+    model = answer_model([p["id"] for p in present], list(frames))
+    answer = ask_json(cfg, system, header + "\n\n" + roster_text(rules, present, characters), images, model, backoff)
+    answer["splits"] = 1
+    if answer["status"] == llm.OK:
+        answer["people"] = answer["value"].model_dump()
+        answer["value"] = to_observation(answer["people"], frames, present, characters)
+    return answer

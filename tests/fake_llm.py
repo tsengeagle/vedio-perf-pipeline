@@ -59,6 +59,12 @@ def default_behaviour(req):
             {"appearance": "red shirt", "position": "前景，畫面左側", "frame": ids[0], "who": "新角色" if first else "A"},
             {"appearance": "blue shirt", "position": "背景，畫面右側", "frame": ids[-1], "who": "新角色" if first else "B"},
         ]}))
+    if req["kind"] == "people":
+        who = re.findall(r"^- ([A-H])（", req["user_text"].split("### 這個鏡頭中的人")[1], flags=re.M)
+        return reply(json.dumps({
+            "people": [{"who": w, "moves": i == 0, "desc": f"{w} acts", "start_frame": ids[0], "end_frame": ids[-1],
+                        "end_state": f"{w} at rest"} for i, w in enumerate(who)],
+            "contact": "", "camera": "medium shot", "setting": "a room"}))
     if req["kind"] == "locate":
         return reply(json.dumps({"people": [{"who": "A", "box": [100, 200, 500, 900]}]}))
     if req["kind"] == "pass1":
@@ -104,7 +110,7 @@ class FakeLLM:
                 texts = [p["text"] for p in parts if p["type"] == "text"]
                 req = {
                     "kind": next((kind for kind, mark in [
-                        ("probe", "vision test"), ("cast", "角色辨識員"), ("locate", "影格標示員"), ("merge", "\"mood\""), ("cards", "character_definition"), ("review", "spatial_issues"),
+                        ("probe", "vision test"), ("cast", "角色辨識員"), ("locate", "影格標示員"), ("people", "已經確認在場的人"), ("merge", "\"mood\""), ("cards", "character_definition"), ("review", "spatial_issues"),
                         ("pass1", "intervals"), ("narrative", "表演短文")] if mark in system), "observe"),
                     "system": system,
                     "user_text": texts[0],

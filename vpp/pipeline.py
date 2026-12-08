@@ -10,7 +10,7 @@ from typing import Callable, Optional
 
 from pydantic import ValidationError
 
-from . import audio, cast, castpage, llm, media, phases, report, store
+from . import audio, cast, castpage, llm, people, media, phases, report, store
 from .assemble import merge_beats, merge_cuts, resolve_observation
 from .config import PipelineConfig, fingerprint
 from .keyframes import index_frames
@@ -54,6 +54,9 @@ def load_prompts(mode: str) -> dict[str, str]:
     # person of a two-person shot twice (measured on clip02), so the scan goes without it.
     prompts["cast"] = read("cast.md")
     prompts["cast_sha"] = hashlib.sha256(prompts["cast"].encode("utf-8")).hexdigest()
+    role, rules = read("people.md").split("\n---\n")
+    prompts["people"] = (mode_text + "\n\n" + role, rules)
+    prompts["people_sha"] = hashlib.sha256(json.dumps(prompts["people"], ensure_ascii=False).encode("utf-8")).hexdigest()
     role, rules = read("locate.md").split("\n---\n")
     # Without the mode text: with it in front, the model returns no boxes for most frames (measured on clip02).
     prompts["locate"] = (role, rules)
@@ -351,6 +354,8 @@ def run(
     extra = {"video_sha": video_sha, "prompt_sha": prompts["sha"], "planner": PLANNER}
     if cfg.cast.scan:
         extra["cast"] = f"{prompts['cast_sha']}:{cfg.cast.frames_per_shot}" + (":reviewed" if cfg.cast.review else "")
+    if cfg.observe.per_person:
+        extra["observe"] = f"people:{prompts['people_sha']}"
     fp = fingerprint(cfg, **extra)
     out_root = Path(out_root) if out_root else video.parent / f"{video.stem}_output"
     run_dir = store.open_run(out_root, fp, {"video": video.name, "video_sha256": video_sha})
@@ -413,7 +418,13 @@ def run(
                 window, part, detected, characters, prev, timeline, sounds, audio_status,
                 present_in(window.interval.start), settled)
             call_started = time.perf_counter()  # monotonic() ticks every ~16 ms on Windows
-            answer = _observe(cfg.llm, prompts["observe"], make_text, frames, paths, previous, backoff)
+            here = [p for p in present_in(iv.start) or [] if p["id"] in {c["id"] for c in characters}]
+            if cfg.observe.per_person and here and frames:
+                header = _user_text(window, frames, detected, [], previous, timeline, sounds, audio_status)
+                answer = people.observe(cfg.llm, prompts["people"], header, frames, _labels(frames, paths), here,
+                                        characters, ask_json, backoff)
+            else:
+                answer = _observe(cfg.llm, prompts["observe"], make_text, frames, paths, previous, backoff)
             stats["llm_calls"] += answer["attempts"]
             for key in ("prompt_tokens", "completion_tokens"):
                 stats[key] += answer["usage"][key]
@@ -421,7 +432,7 @@ def run(
                 "n": window.n, "start": iv.start, "end": iv.end, "tier": iv.tier, "fps": window.fps,
                 "status": answer["status"], "detail": answer["detail"], "attempts": answer["attempts"],
                 "splits": answer["splits"], "elapsed": round(time.perf_counter() - call_started, 4),
-                "frames": frames, "raw": answer["raw"], "cast": told,
+                "frames": frames, "raw": answer["raw"], "cast": told, "people": answer.get("people"),
                 "observation": answer["value"].model_dump() if answer["status"] == llm.OK else None,
             }
             store.write_json(cache, record)
