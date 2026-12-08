@@ -6,15 +6,15 @@
 
 ## 1. 一句話現況
 
-程式功能齊全、166 個測試在三個平台通過，已在 Windows 上對真實模型跑通一支 35.5 秒的短片（clip02，G1–G7 全數 PASS）與一支 217 秒的長片。**長片暴露了三個問題：beat 太瑣碎（PR #15 處理，待合併）、姿勢辨識錯誤（俯臥看成仰臥）、語音轉錄拿不到任何文字。** 接下來的兩個方向是改善提問的提示詞與驗證音訊擷取能力，細節與已有的實驗結果在 9.0；clip02 的人工標註仍待完成（9.2）。
+程式功能齊全、166 個測試在三個平台通過，已在 Windows 上對真實模型跑通一支 35.5 秒的短片（clip02，G1–G7 全數 PASS）與一支 217 秒的長片。**長片暴露了三個問題：beat 太瑣碎（PR #15 已處理並合併）、姿勢辨識錯誤（俯臥看成仰臥）、語音轉錄拿不到任何文字。** 接下來的兩個方向是改善提問的提示詞與驗證音訊擷取能力，細節與已有的實驗結果在 9.0；clip02 的標註已完成並做了第一次評分，描述的人工覆核待做（9.2）。
 
 | 項目 | 狀態 |
 |---|---|
 | Repo | `tsengeagle/video-perf-pipeline`；2026-12-07 由 `vedio-perf-pipeline` 更名，舊網址會自動轉址 |
-| 程式碼位置 | `main`；PR #1–#13 皆已合併。PR #15（`feat/phase-beats-and-dialogue`）開著，等使用者授權合併 |
-| CI | `main` 與 PR #15 的最新 commit 在 Ubuntu、macOS、Windows 全部通過 |
+| 程式碼位置 | `main`；PR #1–#13 與 #15 皆已合併（#15 於 2026-12-08 合併，內容是 `beats.unit: phase`、氣氛與對話欄位、轉錄修正） |
+| CI | `main` 的最新 commit（PR #15 的合併）通過 |
 | 真實執行 | 2026-12-07 在 Windows（RTX 4060 Ti 8 GB、32 GB RAM、LM Studio）完成第一次；結果見 9.1 |
-| Golden set | 建立中。clip02 的影片已備妥、標註頁已產生，**標註尚未完成**；`golden/manifest.yaml` 與 `golden/clip02.yaml` 還在 Windows 機器上未提交（見 9.2） |
+| Golden set | 建立中。clip02 已標註（7 個 beat、5 個剪接點，`vpp golden check` 通過）並完成第一次評分；描述的人工覆核待做。`golden/manifest.yaml` 與 `golden/clip02.yaml` 還在 Windows 機器上未提交（見 9.2） |
 
 已具備的能力：
 
@@ -217,7 +217,7 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 
 ### 9.0 現在要做的事（2026-12-08 定案）
 
-使用者決定接下來往兩個方向努力，順序在 9.2 之後的各項之前。PR #15（`beats.unit: phase`、氣氛與對話欄位、轉錄修正）CI 三個平台通過，**尚未合併，等使用者授權**。
+使用者決定接下來往兩個方向努力，順序在 9.2 之後的各項之前。PR #15（`beats.unit: phase`、氣氛與對話欄位、轉錄修正）已於 2026-12-08 合併進 `main`。
 
 #### 方向一：改善提問的提示詞
 
@@ -283,7 +283,7 @@ CI 抓到過的跨平台問題，改相關程式時請留意：
 
 | 項目 | 狀態 |
 |---|---|
-| 分支 | `feat/phase-beats-and-dialogue`（PR #15）；`golden/clip02.yaml`、`golden/manifest.yaml` 仍未提交 |
+| 分支 | 已切回 `main`（含 PR #15）；`golden/clip02.yaml`、`golden/manifest.yaml` 仍未提交 |
 | `config.yaml`（不進版控） | 已加上 `beats.unit: "phase"`、`similarity: 0.5`、`max_seconds: 15`；`audio.enabled` 仍是 false |
 | LM Studio | 載入的是 `qwen2.5-vl-7b-instruct-abliterated`（context 16384、parallel 1）。2026-12-08 新下載了 `qwen3-vl-8b-instruct-abliterated` 與 `opengvlab_internvl3_5-14b`，共約 15.5 GB |
 | 長片的執行目錄 | `C:\Users\tsengeagle\Videos\my-test\sspd-095-ub-part1_output\run-d5dbf3bd0491\` 已用 phase 模式重寫（103 筆逐段記錄 → 38 個 beat）；合併前的結果備份在上一層的 `window_unit_backup\`。生成卡還是舊的，要加 `--full` 重跑 |
@@ -378,7 +378,22 @@ audio:
 
 回報時請附：`vpp doctor` 的輸出、`health.json`、`gates.md`、`report.md`；有非 OK 的區間再附對應的 `windows/wNNNN.json`。
 
-### 9.2 完成 clip02 的標註（下一步，需要人工）
+### 9.2 clip02 的標註與評分（標註已完成，人工覆核待做）
+
+2026-12-08 使用者完成標註：7 個 beat、5 個剪接點，`vpp golden check golden` 通過。以它對 2026-12-07 的執行結果（`run-19a62b96a6b5`，`beats.unit` 為 `window`、13 個 beat）做了第一次評分，單次執行、單支影片，數字只能看方向：
+
+| 指標 | 結果 | 說明 |
+|---|---|---|
+| `shot_precision` / `shot_recall` | 1.000 / 1.000 | 5 個剪接點全部命中 |
+| `beat_precision` | 0.462 | 13 個預測命中 6 個；多出來的 7 個多半是同一個動作被相鄰區間重複描述 |
+| `beat_recall` | 0.857 | 7 個標註命中 6 個；漏掉的是 22.9–26.3 秒那個鏡頭（B 轉頭看向後方），模型在該鏡頭沒有產出任何 beat |
+| `beat_start_mae` | 0.403 秒 | |
+| `initiator_accuracy` | 無法計算 | 13 個預測只有 1 個填了主動者，且沒有配對到 |
+| `description_correct_rate` | 尚無 | 6 筆配對待人工覆核 |
+
+還沒做的：描述的人工覆核（下面第 4 步）、以 `beats.unit: phase` 重跑後比較、提交標註檔。標註沒有涵蓋第一個鏡頭（0–2.875 秒）；模型在那裡報的 beat 目前算成多報，是否補標由標註者決定。
+
+步驟（第 1、3 步已完成）：
 
 1. 用 Chrome 或 Edge 開啟 clip02 的標註頁（沒有就在 repo 根目錄執行 `vpp annotate <clip02.mp4 的路徑>`），照 `golden/README.md` 標完，存成 `golden/clip02.yaml`。
 2. `golden/manifest.yaml` 中 clip02 的 `source` 目前寫「授權待確認」。Tears of Steel 據記憶為 CC BY 3.0（© Blender Foundation | mango.blender.org），**未能查證**（官方網站拒絕自動化讀取）；請人工確認後改掉。
@@ -393,7 +408,7 @@ audio:
 | id | 內容 | 狀態 |
 |---|---|---|
 | clip01 | 單一鏡頭、兩人有肢體接觸的短片 | 素材尚未取得，需自備（clip02 幾乎沒有接觸，量不到 `contact`） |
-| clip02 | 含剪接的對戲（Tears of Steel 片段） | 影片備妥，標註中 |
+| clip02 | 含剪接的對戲（Tears of Steel 片段） | 已標註，人工覆核待做 |
 | clip03 | 超過 5 分鐘的長片（整支 Tears of Steel，`two_pass`） | 原片已下載，尚未執行與標註 |
 
 用語見 `docs/GLOSSARY.md`。
