@@ -19,20 +19,20 @@ def server():
     fake.close()
 
 
-def test_truncated_window_is_retried_as_two_halves(clip, server, tmp_path):  # noqa: F811
+def test_truncated_segment_is_retried_as_two_halves(clip, server, tmp_path):  # noqa: F811
     server.script = [TRUNCATED]
     run_dir, health = go(clip, make_cfg(server), tmp_path)
-    # Window 1 (F0001-F0004) is cut in two halves sharing F0003; window 2 is untouched.
+    # Segment 1 (F0001-F0004) is cut in two halves sharing F0003; segment 2 is untouched.
     assert [r["frame_ids"] for r in server.requests] == [
         ["F0001", "F0002", "F0003", "F0004"], ["F0001", "F0002", "F0003"], ["F0003", "F0004"],
         ["F0005", "F0006", "F0007"]]
     second_half = server.requests[2]["user_text"]
     assert "分析區間：2.00s 至 4.00s" in second_half and "state after F0003" in second_half
-    record = load(run_dir, "windows/w0001.json")
+    record = load(run_dir, "segments/s0001.json")
     assert (record["status"], record["splits"], record["attempts"]) == ("OK", 2, 3)
-    assert health["complete"] and health["windows_split"] == 1 and health["answer_retries"] == 0
+    assert health["complete"] and health["segments_split"] == 1 and health["answer_retries"] == 0
     starts = [b["start"] for b in load(run_dir, "observation.json")["beats"]]
-    # One beat from each half. Window 2's beat starts on the overlap frame (3.0s), within a second
+    # One beat from each half. Segment 2's beat starts on the overlap frame (3.0s), within a second
     # of the beat at 2.0s by the same character, so it is treated as a repeat.
     assert starts == [0.0, 2.0]
 
@@ -47,28 +47,28 @@ def test_beat_reported_by_both_halves_is_kept_once(clip, server, tmp_path):  # n
 
 
 def test_splitting_stops_at_the_depth_limit_and_reports_truncated(clip, server, tmp_path):  # noqa: F811
-    cfg = make_cfg(server, llm={"max_frames_per_call": 8})  # one window with 6 frames
+    cfg = make_cfg(server, llm={"max_frames_per_call": 8})  # one segment with 6 frames
     server.behaviour = TRUNCATED
     run_dir, health = go(clip, cfg, tmp_path)
-    record = load(run_dir, "windows/w0001.json")
+    record = load(run_dir, "segments/s0001.json")
     assert record["status"] == "TRUNCATED" and record["detail"].startswith("after splitting")
     # 6 frames -> 4 + 3 -> the 4-frame half splits once more; nothing is split past depth 2.
     assert [len(r["frame_ids"]) for r in server.requests] == [6, 4, 3]
     assert not health["complete"]
 
 
-def test_small_windows_and_other_failures_are_not_split(clip, server, tmp_path):  # noqa: F811
+def test_small_segments_and_other_failures_are_not_split(clip, server, tmp_path):  # noqa: F811
     server.script = [lambda req: reply("", finish="content_filter"), TRUNCATED]
     _, health = go(clip, make_cfg(server), tmp_path)
-    assert len(server.requests) == 2  # a refusal is never split; window 2 has only 3 frames
-    assert health["windows_by_status"] == {"BLOCKED": 1, "TRUNCATED": 1}
+    assert len(server.requests) == 2  # a refusal is never split; segment 2 has only 3 frames
+    assert health["segments_by_status"] == {"BLOCKED": 1, "TRUNCATED": 1}
 
 
 def test_health_metrics_and_aggregate():
-    health = {"windows_total": 4, "windows_by_status": {"OK": 3, "BLOCKED": 1}, "coverage_ok": 0.75,
+    health = {"segments_total": 4, "segments_by_status": {"OK": 3, "BLOCKED": 1}, "coverage_ok": 0.75,
               "answer_retries": 2, "rejected_references": 1, "model_seconds": 90.0}
     m = scoring.health_metrics(health, duration=120.0)
-    assert m == {"window_ok_rate": 0.75, "coverage_ok": 0.75, "answer_retries": 2,
+    assert m == {"segment_ok_rate": 0.75, "coverage_ok": 0.75, "answer_retries": 2,
                  "rejected_references": 1, "model_seconds_per_video_minute": 45.0}
     assert scoring.health_metrics({**health, "model_seconds": 0}, 120.0)["model_seconds_per_video_minute"] is None
     agg = scoring.aggregate([
@@ -110,7 +110,7 @@ def test_batch_runs_scores_and_summarises(clip, server, tmp_path, capsys):  # no
         ("clip01", "scored"), ("away", "skipped"), ("unlabelled", "skipped")]
     agg = summary["aggregate"]
     assert agg["beat_recall"] == pytest.approx(2 / 3) and agg["beat_precision"] == 1.0
-    assert agg["window_ok_rate"] == 1.0 and agg["model_seconds_per_video_minute"] > 0
+    assert agg["segment_ok_rate"] == 1.0 and agg["model_seconds_per_video_minute"] > 0
     assert agg["description_correct_rate"] is None  # nothing reviewed yet
     assert (g / "reviews" / "clip01.yaml").is_file()
     assert (out / "clip01" / "eval_report.md").is_file() and (out / "runs" / "clip01").is_dir()

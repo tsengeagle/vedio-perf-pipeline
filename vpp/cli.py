@@ -265,7 +265,7 @@ def eval_batch(golden_dir: str, config_path: str, out_dir: str) -> int:
         except (media.MediaError, golden.GoldenError, audio.AudioUnavailable, OSError, ValueError) as exc:
             row.update(status="error", detail=str(exc))
             continue
-        row["detail"] = "" if health["complete"] else f"incomplete run: {health['windows_by_status']}"
+        row["detail"] = "" if health["complete"] else f"incomplete run: {health['segments_by_status']}"
         row["metrics"] = {m: metrics.get(m) for m in scoring.DIRECTION}
         row["report"] = f"{entry.id}/eval_report.md"
         scored.append(row["metrics"])
@@ -331,7 +331,7 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("video", help="a video file, or a folder of video files")
     r.add_argument("--config", default="config.yaml")
     r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
-    r.add_argument("--cards", action="store_true", help="also generate cards when every window succeeded")
+    r.add_argument("--cards", action="store_true", help="also generate cards when every segment succeeded")
     r.add_argument("--full", action="store_true", help="cards, narrative and review too; exit 0 only if the DoD is met")
     for name, text in (
         ("cards", "generate one video prompt card per beat of a finished run"),

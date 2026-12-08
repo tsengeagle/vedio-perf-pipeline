@@ -17,7 +17,7 @@ DIRECTION = {
     "beat_start_mae": False,
     "initiator_accuracy": True,
     "description_correct_rate": True,
-    "window_ok_rate": True,
+    "segment_ok_rate": True,
     "coverage_ok": True,
     "answer_retries": False,
     "rejected_references": False,
@@ -29,10 +29,10 @@ _COUNTS = {"answer_retries", "rejected_references"}
 
 def health_metrics(health: dict, duration: float) -> dict:
     """Pipeline health in the same flat shape as the accuracy metrics, so runs can be compared."""
-    total = health["windows_total"]
+    total = health["segments_total"]
     seconds = health.get("model_seconds")
     return {
-        "window_ok_rate": health["windows_by_status"].get("OK", 0) / total if total else None,
+        "segment_ok_rate": health["segments_by_status"].get("OK", 0) / total if total else None,
         "coverage_ok": health["coverage_ok"],
         "answer_retries": health["answer_retries"],
         "rejected_references": health["rejected_references"],

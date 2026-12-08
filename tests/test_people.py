@@ -61,7 +61,7 @@ def test_starting_on_the_same_frame_leaves_the_initiator_open():
     assert b.initiator is None
 
 
-def test_a_window_where_nobody_moves_is_still_a_beat_over_the_whole_window():
+def test_a_segment_where_nobody_moves_is_still_a_beat_over_the_whole_segment():
     _, b = beat(answer(entry("A", False, desc="A keeps lying"), entry("B", False, desc="B keeps aiming")))
     assert b.initiator is None and (b.start_frame, b.end_frame) == ("F0001", "F0004")
     assert b.desc == "A：A keeps lying；B：B keeps aiming"
@@ -79,7 +79,7 @@ def test_a_person_left_out_or_listed_twice_is_handled_by_the_program():
 
 
 @needs_ffmpeg
-def test_with_a_confirmed_cast_each_window_is_asked_about_each_person(three_shots, server, tmp_path):  # noqa: F811
+def test_with_a_confirmed_cast_each_segment_is_asked_about_each_person(three_shots, server, tmp_path):  # noqa: F811
     cfg = make_cfg(server, cast={"scan": True, "boxes": False, "frames_per_shot": 1}, observe={"per_person": True})
     with pytest.raises(cast.ReviewPending) as pending:
         go(three_shots, cfg, tmp_path)
@@ -103,12 +103,12 @@ def test_with_a_confirmed_cast_each_window_is_asked_about_each_person(three_shot
     schema = second["body"]["response_format"]["json_schema"]["schema"]["$defs"]["PersonAction"]["properties"]
     assert schema["who"]["enum"] == ["A", "B"] and schema["start_frame"]["enum"] == second["frame_ids"]
     later = [r for r in asked if r["kind"] == "people" and "前一區間結束時的狀態" in r["user_text"]]
-    assert later and "B at rest" in later[0]["user_text"]  # each person's last pose is handed to the next window
+    assert later and "B at rest" in later[0]["user_text"]  # each person's last pose is handed to the next segment
 
     obs = load(run_dir, "observation.json")
     in_second = [b for b in obs["beats"] if b["shot"] == 2]
     assert in_second and all(b["initiator"] == "A" and b["desc"] == "A：A acts；B：B acts" for b in in_second)
-    record = load(run_dir, "windows/w0001.json")
+    record = load(run_dir, "segments/s0001.json")
     assert record["people"]["people"][0]["who"] == "B" and record["observation"]["beats"][0]["desc"] == "B：B acts"
 
 

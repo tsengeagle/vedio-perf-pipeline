@@ -1,8 +1,8 @@
-"""Phases: merge the per-window beats inside each shot into beats that follow the action.
+"""Phases: merge the per-segment beats inside each shot into beats that follow the action.
 
-A window is a few seconds long and every window reports a beat, so the raw beats have the shape of the
-windows rather than of the performance, and neighbours mostly repeat each other. Grouping is done here
-by rule: consecutive window beats of one shot stay together while their descriptions stay alike. A model
+A segment is a few seconds long and every segment reports a beat, so the raw beats have the shape of the
+segments rather than of the performance, and neighbours mostly repeat each other. Grouping is done here
+by rule: consecutive segment beats of one shot stay together while their descriptions stay alike. A model
 then only rewrites each group as one description; times and evidence frames come from the members.
 
 Grouping was first left to the model. A 7B model merged the first few records of every request and
@@ -76,11 +76,11 @@ def _within(members: list[tuple[int, dict]], max_seconds: float) -> list[list[tu
 
 
 def _continues(previous: dict, beat: dict, threshold: float) -> bool:
-    """Does this window record carry on the phase of the one before it?
+    """Does this segment record carry on the phase of the one before it?
 
     Records made person by person say who moves, and that decides: while the same people keep moving it
     is one action, and a stretch in which nobody moves is one held pose. Their wording differs from
-    window to window even then, so it cannot be compared. Other records are compared by their wording.
+    segment to segment even then, so it cannot be compared. Other records are compared by their wording.
     """
     if previous.get("movers") is not None and beat.get("movers") is not None:
         return set(previous["movers"]) == set(beat["movers"])
@@ -126,11 +126,11 @@ def build_beat(members: list[tuple[int, dict]], text: Optional[PhaseText], label
     first = beats[0]
     timed = next((b for b in beats if b.get("movers")), None)
     if all(b.get("movers") is not None for b in beats):
-        # Observed person by person: whoever moves in the first window with movement, as read off the frames.
+        # Observed person by person: whoever moves in the first segment with movement, as read off the frames.
         initiator = timed["initiator"] if timed else None
     elif text is not None and text.initiator in labels:
         initiator = text.initiator
-    else:  # the model named nobody, or somebody who is not in the cast: go by what the windows recorded
+    else:  # the model named nobody, or somebody who is not in the cast: go by what the segments recorded
         votes = Counter(b["initiator"] for b in beats if b["initiator"])
         initiator = votes.most_common(1)[0][0] if votes else None
     tags = text.tags if text and text.tags else sorted({t for b in beats for t in b["tags"]})
@@ -142,8 +142,8 @@ def build_beat(members: list[tuple[int, dict]], text: Optional[PhaseText], label
         "desc": text.desc if text else first["desc"],
         "mood": text.mood if text and text.mood.lower() != "unknown" else "",
         "camera": first.get("camera", ""),
-        "window": first["window"],
-        "window_end": max(b.get("window_end", b["end"]) for b in beats),
+        "segment": first["segment"],
+        "segment_end": max(b.get("segment_end", b["end"]) for b in beats),
         "shot": first["shot"],
         "sources": [n for n, _ in members],
         "members": beats,
@@ -204,7 +204,7 @@ def _request_people(members: list[tuple[int, dict]], characters: list[dict], set
         for n, beat in members:
             for p in beat["people"]:
                 if p["who"] == who and p["desc"] != UNREPORTED:
-                    span = f"{beat['start']:.2f}s–{beat.get('window_end', beat['end']):.2f}s"
+                    span = f"{beat['start']:.2f}s–{beat.get('segment_end', beat['end']):.2f}s"
                     lines.append(f"  記錄 {n}｜{span}｜{'有動作' if p['moves'] else '沒有動'}｜{p['desc']}")
     speech = [e for e in slice_timeline(timeline or [], members[0][1]["start"], max(b["end"] for _, b in members))
               if e["type"] == "speech"]
@@ -218,7 +218,7 @@ def consolidate(
     model_cfg,
     system: str,
     system_people: str,
-    window_beats: list[dict],
+    segment_beats: list[dict],
     characters: list[dict],
     setting: str,
     timeline: Optional[list[dict]],
@@ -228,14 +228,14 @@ def consolidate(
     log: Callable[[str], None],
     backoff: float,
 ) -> tuple[list[dict], dict]:
-    """Merge window beats into phases. Returns the merged beats and what the rewriting calls did.
+    """Merge segment beats into phases. Returns the merged beats and what the rewriting calls did.
 
     A group whose rewrite failed is still one beat, described in its first member's words, and the
     next run asks again.
     """
     system_all = system
     labels = {c["id"].strip().upper() for c in characters}
-    groups = group(list(enumerate(window_beats, 1)), threshold, max_seconds)
+    groups = group(list(enumerate(segment_beats, 1)), threshold, max_seconds)
     merged: list[dict] = []
     stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "by_status": {}}
     for index, members in enumerate(groups, 1):
@@ -249,7 +249,7 @@ def consolidate(
         record = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else None
         if record is None or record["key"] != key or record["status"] != llm.OK:
             log(f"[phases] {index}/{len(groups)} shot {members[0][1]['shot']}, "
-                f"{members[0][1]['start']:.1f}s-{members[-1][1]['end']:.1f}s ({len(members)} window beats)")
+                f"{members[0][1]['start']:.1f}s-{members[-1][1]['end']:.1f}s ({len(members)} segment beats)")
             answer = ask(model_cfg, system, request, [], PhaseText, backoff)
             stats["calls"] += answer["attempts"]
             for name in ("prompt_tokens", "completion_tokens"):

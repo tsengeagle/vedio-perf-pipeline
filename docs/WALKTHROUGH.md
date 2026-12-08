@@ -324,7 +324,7 @@ A lies down on their back, head low, face partially obscured by the table.
 | `keyframes\` | 原解析度的證據幀，檔名是影格 ID 加時間，例如 `F0039_0011.38s.png` |
 | `health.json` | 各區間的狀態統計、重試次數、耗時 |
 | `observation.json` | 觀察結果的資料檔，評分用 |
-| `windows\w0001.json` | 每次觀察呼叫的檢查點，含模型原始回覆；某個區間失敗時看這裡的 `detail` |
+| `segments\s0001.json` | 每次觀察呼叫的檢查點，含模型原始回覆；某個區間失敗時看這裡的 `detail` |
 
 ## 7. 收尾
 

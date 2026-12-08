@@ -164,10 +164,10 @@ def split_by_frame_budget(
         raise ValueError("need 0 <= overlap_frames < max_frames")
     if len(frame_timestamps(iv.start, iv.end, fps)) <= max_frames:
         return [iv]
-    window, step = max_frames / fps, (max_frames - overlap_frames) / fps
+    segment, step = max_frames / fps, (max_frames - overlap_frames) / fps
     out, cur = [], iv.start
     while True:
-        end = min(iv.end, cur + window)
+        end = min(iv.end, cur + segment)
         out.append(replace(iv, start=_r(cur), end=_r(end)))
         if end >= iv.end - _EPS:
             return out

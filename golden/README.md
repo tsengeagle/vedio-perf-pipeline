@@ -85,7 +85,7 @@ vpp eval compare eval/<舊>/summary.json eval/<新>/summary.json
 
 | 指標 | 定義 |
 |---|---|
-| `window_ok_rate` | 分析成功的區間比例 |
+| `segment_ok_rate` | 分析成功的區間比例 |
 | `coverage_ok` | 成功分析涵蓋的片長比例 |
 | `answer_retries` | 因回覆無法解析而重試的次數，越低越好 |
 | `rejected_references` | 模型引用了沒看過的影格而被拒絕的次數，越低越好 |

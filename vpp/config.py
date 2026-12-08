@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 
@@ -83,9 +83,14 @@ class ReviewConfig(_Strict):
 
 
 class BeatsConfig(_Strict):
-    # "window": one beat per observation window, as the model reported them.
-    # "phase": consecutive window beats of a shot whose descriptions stay alike are merged into one beat.
-    unit: Literal["window", "phase"] = "window"
+    # "segment": one beat per observation segment, as the model reported them.
+    # "phase": consecutive segment beats of a shot whose descriptions stay alike are merged into one beat.
+    unit: Literal["segment", "phase"] = "segment"
+
+    @field_validator("unit", mode="before")
+    @classmethod
+    def _former_name(cls, value):
+        return "segment" if value == "window" else value  # what a segment was called before the rename
     # Two neighbouring descriptions belong to the same phase when they share at least this much text (0 to 1).
     similarity: float = Field(0.5, ge=0, le=1)
     # A merged phase may not run longer than this; a longer stretch of the same action is split.
@@ -111,7 +116,7 @@ class CastConfig(_Strict):
 class ObserveConfig(_Strict):
     # With the people of a shot known from the cast scan, ask what each of them does, one entry per
     # person, and work out who moved first from the frames they name. Without a settled cast for a
-    # shot the window is observed the old way, everything in one description.
+    # shot the segment is observed the old way, everything in one description.
     per_person: bool = False
 
 

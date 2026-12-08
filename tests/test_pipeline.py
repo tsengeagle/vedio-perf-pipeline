@@ -55,13 +55,13 @@ def load(run_dir, name):
 
 def test_full_run_produces_evidence_backed_output(clip, server, tmp_path):
     run_dir, health = go(clip, make_cfg(server), tmp_path)
-    # 6 frames at 1 FPS, budget 4, 1 frame overlap -> windows 0-4s and 3-6s.
+    # 6 frames at 1 FPS, budget 4, 1 frame overlap -> segments 0-4s and 3-6s.
     assert [r["frame_ids"] for r in server.requests] == [
         ["F0001", "F0002", "F0003", "F0004"], ["F0005", "F0006", "F0007"]]
     assert all(r["images"] == len(r["frame_ids"]) for r in server.requests)
     assert "MODE_CLOUD_SFW" in server.requests[0]["system"]
     assert server.requests[0]["body"]["response_format"]["type"] == "json_schema"
-    # Later windows are told who is who and how the previous window ended.
+    # Later segments are told who is who and how the previous segment ended.
     assert "A：red shirt" in server.requests[1]["user_text"]
     assert "state after F0004" in server.requests[1]["user_text"]
     assert "未讀取" in server.requests[0]["user_text"]
@@ -74,14 +74,14 @@ def test_full_run_produces_evidence_backed_output(clip, server, tmp_path):
         assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
     assert health["complete"] and health["coverage_ok"] == pytest.approx(1.0)
-    assert health["windows_by_status"] == {"OK": 2} and health["llm_calls"] == 2
+    assert health["segments_by_status"] == {"OK": 2} and health["llm_calls"] == 2
     assert health["keyframes_written"] == 2 and health["tokens"]["prompt"] == 200
     text = (run_dir / "report.md").read_text(encoding="utf-8")
     assert "Beat 002" in text and "keyframes/F0005_0003.00s.png" in text
 
 
-def test_a_character_first_seen_in_a_later_window_joins_the_roster(clip, server, tmp_path):
-    def window(characters):
+def test_a_character_first_seen_in_a_later_segment_joins_the_roster(clip, server, tmp_path):
+    def segment(characters):
         def answer(req):
             ids = req["frame_ids"]
             return reply(json.dumps({
@@ -90,17 +90,17 @@ def test_a_character_first_seen_in_a_later_window_joins_the_roster(clip, server,
             }))
         return answer
 
-    # 6 frames, 2 per call, 1 frame overlap -> several windows; the second person appears in the second.
+    # 6 frames, 2 per call, 1 frame overlap -> several segments; the second person appears in the second.
     server.script = [
-        window([{"id": "A", "desc": "red shirt"}]),
-        window([{"id": "a", "desc": "reworded"}, {"id": "b", "desc": "blue coat"}]),
+        segment([{"id": "A", "desc": "red shirt"}]),
+        segment([{"id": "a", "desc": "reworded"}, {"id": "b", "desc": "blue coat"}]),
     ]
-    server.behaviour = window([{"id": "A", "desc": "red shirt"}])
+    server.behaviour = segment([{"id": "A", "desc": "red shirt"}])
     run_dir, _ = go(clip, make_cfg(server, llm={"max_frames_per_call": 2}), tmp_path)
     first, second, third = (r["user_text"] for r in server.requests[:3])
     assert "已知角色" not in first
     assert "A：red shirt" in second and "使用新的代號 B" in second
-    # The first description of a label is the one every later window sees.
+    # The first description of a label is the one every later segment sees.
     assert "A：red shirt" in third and "B：blue coat" in third and "使用新的代號 C" in third
     assert "reworded" not in third
     assert load(run_dir, "observation.json")["characters"] == [
@@ -126,7 +126,7 @@ def test_unparseable_answer_is_retried(clip, server, tmp_path):
     server.script = [lambda req: reply("sorry, here is prose instead")]
     run_dir, health = go(clip, make_cfg(server), tmp_path)
     assert health["complete"] and health["answer_retries"] == 1 and health["llm_calls"] == 3
-    assert load(run_dir, "windows/w0001.json")["attempts"] == 2
+    assert load(run_dir, "segments/s0001.json")["attempts"] == 2
 
 
 def test_retry_tells_the_model_what_was_wrong_with_its_last_answer(clip, server, tmp_path):
@@ -148,15 +148,15 @@ def test_retry_tells_the_model_what_was_wrong_with_its_last_answer(clip, server,
 def test_answer_that_never_parses_is_invalid_and_keeps_raw_text(clip, server, tmp_path):
     server.script = [lambda req: reply("no json")] * 3
     run_dir, health = go(clip, make_cfg(server), tmp_path)
-    record = load(run_dir, "windows/w0001.json")
+    record = load(run_dir, "segments/s0001.json")
     assert record["status"] == "INVALID" and record["raw"] == "no json"
     assert not health["complete"] and health["coverage_ok"] == pytest.approx(0.5)
 
 
-def test_refusal_is_blocked_not_retried_and_rerun_retries_only_that_window(clip, server, tmp_path):
+def test_refusal_is_blocked_not_retried_and_rerun_retries_only_that_segment(clip, server, tmp_path):
     server.script = [lambda req: reply("", finish="content_filter")]
     run_dir, health = go(clip, make_cfg(server), tmp_path)
-    assert health["windows_by_status"] == {"BLOCKED": 1, "OK": 1} and len(server.requests) == 2
+    assert health["segments_by_status"] == {"BLOCKED": 1, "OK": 1} and len(server.requests) == 2
     assert "BLOCKED" in (run_dir / "report.md").read_text(encoding="utf-8")
     _, health = go(clip, make_cfg(server), tmp_path)
     assert health["complete"] and len(server.requests) == 3
@@ -166,7 +166,7 @@ def test_refusal_is_blocked_not_retried_and_rerun_retries_only_that_window(clip,
 def test_refusal_field_and_truncation_statuses(clip, server, tmp_path):
     server.script = [lambda req: reply(None, refusal="cannot comply"), lambda req: reply('{"beats": [', finish="length")]
     _, health = go(clip, make_cfg(server), tmp_path)
-    assert health["windows_by_status"] == {"BLOCKED": 1, "TRUNCATED": 1} and health["beats"] == 0
+    assert health["segments_by_status"] == {"BLOCKED": 1, "TRUNCATED": 1} and health["beats"] == 0
 
 
 def test_server_errors_are_retried_then_reported(clip, server, tmp_path):
@@ -178,8 +178,8 @@ def test_server_errors_are_retried_then_reported(clip, server, tmp_path):
     server.behaviour = lambda req: (400, {"error": "response_format not supported"})
     run_dir, health = go(clip, make_cfg(server, llm={"model": "m2"}), tmp_path)
     assert len(server.requests) == 2  # 4xx is not retried
-    assert "response_format not supported" in load(run_dir, "windows/w0001.json")["detail"]
-    assert health["windows_by_status"] == {"FAILED": 2}
+    assert "response_format not supported" in load(run_dir, "segments/s0001.json")["detail"]
+    assert health["segments_by_status"] == {"FAILED": 2}
 
 
 def test_frames_the_model_was_not_shown_are_rejected(clip, server, tmp_path):
@@ -263,10 +263,10 @@ def test_cli_run_and_score_end_to_end(clip, server, tmp_path, capsys):
 def test_merge_beats_only_treats_beats_inside_the_overlap_as_repeats():
     from vpp.assemble import merge_beats
 
-    def beat(start, window, window_end, initiator="A"):
-        return {"start": start, "window": window, "window_end": window_end, "initiator": initiator}
+    def beat(start, segment, segment_end, initiator="A"):
+        return {"start": start, "segment": segment, "segment_end": segment_end, "initiator": initiator}
 
-    # Window 1 covers up to 10.0s. A window-2 beat at 10.0s is in the overlap; one at 10.5s is not.
+    # Segment 1 covers up to 10.0s. A segment-2 beat at 10.0s is in the overlap; one at 10.5s is not.
     kept = merge_beats([beat(9.5, 1, 10.0), beat(10.0, 2, 20.0), beat(10.5, 2, 20.0)])
     assert [b["start"] for b in kept] == [9.5, 10.5]
     # Different initiators are different beats even in the overlap.
@@ -274,7 +274,7 @@ def test_merge_beats_only_treats_beats_inside_the_overlap_as_repeats():
     assert len(kept) == 2
 
 
-def test_one_frame_beat_does_not_run_past_the_end_of_its_window():
+def test_one_frame_beat_does_not_run_past_the_end_of_its_segment():
     from vpp.assemble import resolve_observation
     from vpp.schema import Observation
 
@@ -287,3 +287,19 @@ def test_one_frame_beat_does_not_run_past_the_end_of_its_window():
     assert (beat["start"], beat["end"]) == (2.575, 2.875)
     beat = resolve_observation(obs, {"F0001": 2.0}, 2.0, 1, limit=4.0)["beats"][0]
     assert beat["end"] == 2.5  # one sampling step when there is room
+
+
+def test_a_run_made_before_segments_got_their_name_is_resumed_without_asking_again(clip, server, tmp_path):
+    cfg = make_cfg(server)
+    go(clip, cfg, tmp_path / "o")
+    run_dir = next((tmp_path / "o").iterdir())
+    asked = len(server.requests)
+    (run_dir / "segments").rename(run_dir / "windows")
+    for path in (run_dir / "windows").glob("s*.json"):
+        path.rename(path.with_name("w" + path.name[1:]))
+    for path in list((run_dir / "frames").glob("s*")):
+        path.rename(path.with_name("w" + path.name[1:]))
+    go(clip, cfg, tmp_path / "o")
+    assert len(server.requests) == asked and [p.name for p in (tmp_path / "o").iterdir()] == [run_dir.name]
+    assert (run_dir / "segments" / "s0001.json").is_file() and not (run_dir / "windows").exists()
+    assert not list((run_dir / "frames").glob("w*"))
