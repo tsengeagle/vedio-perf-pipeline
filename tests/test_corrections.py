@@ -107,6 +107,15 @@ def test_the_text_command_uses_the_review_it_is_given(clip, server, tmp_path):  
     import yaml
     cfg_path.write_text(yaml.safe_dump(cfg.model_dump(mode="json")), encoding="utf-8")
     reviews = review_file(tmp_path / "reviews.yaml", run_dir, [("wrong", "A 坐著不動"), None])
-    assert main(["text", str(run_dir), "--config", str(cfg_path), "--reviews", str(reviews)]) in (0, 2)
+    # What was written from the corrected descriptions is held against them, not against the model's own:
+    # the cards, the narrative and the review are of this observation, and the DoD is met.
+    assert main(["text", str(run_dir), "--config", str(cfg_path), "--reviews", str(reviews)]) == 0
     assert "改寫：A 坐著不動" in [r for r in server.requests if r["kind"] == "cards"][0]["user_text"]
     assert (run_dir / "narrative.md").is_file() and (run_dir / "gates.md").is_file()
+    gates = load(run_dir, "gates.json")
+    assert gates["dod"] is True and {g["status"] for g in gates["gates"]} == {"PASS"}
+    # Another correction after that: what was written is of the earlier one until it is written again.
+    review_file(reviews, run_dir, [("wrong", "A 站起來"), None])
+    corrections.update(run_dir, reviews, cfg)
+    assert main(["gates", str(run_dir)]) == 2
+    assert main(["text", str(run_dir), "--config", str(cfg_path), "--reviews", str(reviews)]) == 0

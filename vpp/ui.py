@@ -24,7 +24,7 @@ from urllib.request import url2pathname
 
 import yaml
 
-from . import cast, castpage, comfy, configedit, corrections, golden, humanreview, media, reader, store
+from . import cast, castpage, comfy, configedit, corrections, golden, humanreview, media, reader, store, textstages
 from .annotate import build_page
 from .config import load_config
 
@@ -275,8 +275,11 @@ class Workspace:
             # When each step was done, so that work of an earlier day is not taken for a step that was skipped.
             out["times"] = {"scan": _mtime(run / "cast.json") or None, "cast": _mtime(reviewed) or None,
                             "run": _mtime(observed) or None, "text": _mtime(run / "narrative.md") or None}
-            # Written from the observation: of an earlier observation they are not this one's.
-            fresh = _mtime(run / "narrative.md") >= _mtime(observed) > 0
+            # Written from the observation: of an earlier observation they are not this one's. Told by what the
+            # observation says, not by when its file was written: every run writes it again, also unchanged.
+            story = _read(run / "narrative.json")
+            fresh = ((run / "narrative.md").is_file() and story.get("status") == "OK"
+                     and story.get("observation_sha") == _observed(run)[1])
             used = corrections.summary(run)
             state["text"] = {"cards": len(list((run / "cards").glob("card_*.md"))), "narrative": (run / "narrative.md").is_file(),
                              "fresh": fresh, "dod": (_read(run / "gates.json") or {}).get("dod"),
@@ -296,7 +299,7 @@ class Workspace:
         out["worked"] = max(worked) or None  # when it was last worked on, for the order of the list
         metrics = _read(self.eval_dir(entry) / "metrics.json")
         # Of an earlier observation, the numbers say nothing about this one.
-        if metrics and run is not None and _mtime(self.eval_dir(entry) / "metrics.json") < _mtime(run / "observation.json"):
+        if metrics and run is not None and not _scored(metrics, self.eval_dir(entry) / "metrics.json", run):
             metrics = {}
         if metrics:
             keys = ("shot_precision", "shot_recall", "beat_precision", "beat_recall", "beat_start_mae", "initiator_accuracy",
@@ -491,6 +494,23 @@ class Workspace:
             raise UiError(f"無法讀取：{exc}") from exc
         parent = str(here.parent) if here.parent != here else None
         return {"dir": str(here), "parent": parent, "folders": folders, "videos": videos}
+
+
+def _observed(run: Path) -> tuple[Optional[str], Optional[str]]:
+    """What the observation of a run says, as two hashes: as the model wrote it (what is scored), and with the
+    reviewer's corrections applied (what cards, narrative and review are written from). None when there is none."""
+    try:
+        observation = json.loads((run / "observation.json").read_text(encoding="utf-8"))
+        return textstages.observation_sha(observation), textstages.observation_sha(corrections.overlay(run, observation))
+    except (OSError, ValueError, KeyError, AttributeError):
+        return None, None
+
+
+def _scored(metrics: dict, path: Path, run: Path) -> bool:
+    """Are these the numbers of the observation the run has now?"""
+    if metrics.get("observation_sha"):
+        return metrics["observation_sha"] == _observed(run)[0]
+    return _mtime(path) >= _mtime(run / "observation.json")   # scored before the observation was recorded with it
 
 
 def _mtime(path: Path) -> float:

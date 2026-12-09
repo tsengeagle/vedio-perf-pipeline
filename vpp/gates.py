@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from . import store
+from . import corrections, store
 from .cards import Card
 from .textstages import observation_sha
 
@@ -207,9 +207,12 @@ def evaluate(run_dir: Path) -> dict:
     source, health, observation = (_json(run_dir / f"{n}.json") for n in ("source", "health", "observation"))
     if source is None or health is None or observation is None:
         raise ValueError(f"{run_dir} is not a finished run (run `vpp run` first)")
-    sha = observation_sha(observation)
+    # Cards, narrative and review are written from the observation with the reviewer's corrections applied,
+    # so that is what they are held against. The rules below check the observation as the model wrote it.
+    written = corrections.overlay(run_dir, observation)
+    sha = observation_sha(written)
     review, why = _review_state(run_dir, sha)
-    cards, card_problems, blocked = _cards(run_dir, observation)
+    cards, card_problems, blocked = _cards(run_dir, written)
     beats = len(observation["beats"])
     results = {
         "G1": _g1(source, health),

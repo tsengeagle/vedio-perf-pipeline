@@ -221,8 +221,19 @@ def test_cards_and_narrative_are_made_from_the_observation_there_is(ws, site, tm
         "cards": 0, "narrative": False, "fresh": False, "dod": None, "corrected": None, "uncorrected": None, "reviewed_since": False}
     status, body, _ = call(site + "/page/report?id=cuts")
     assert status == 200 and "/run/cuts/keyframes/k.png" in body.decode("utf-8")
+    from vpp.textstages import observation_sha
     (run / "narrative.md").write_text("# 短文", encoding="utf-8")
+    (run / "narrative.json").write_text(json.dumps({"status": "OK", "observation_sha": observation_sha({})}), encoding="utf-8")
     assert ws.status(ws.entry("cuts"))["run"]["text"]["fresh"] is True
+    # Every run writes the observation again. With the same content the narrative is still this observation's;
+    # with other content it is not, however new its file is.
+    import os
+    later = (run / "narrative.md").stat().st_mtime + 100
+    os.utime(run / "observation.json", (later, later))
+    assert ws.status(ws.entry("cuts"))["run"]["text"]["fresh"] is True
+    (run / "observation.json").write_text(json.dumps({"beats": [{"start": 0, "end": 1, "desc": "A 坐下", "keyframes": []}]}), encoding="utf-8")
+    os.utime(run / "narrative.md", (later + 100, later + 100))
+    assert ws.status(ws.entry("cuts"))["run"]["text"]["fresh"] is False
     assert "<h1>短文</h1>" in call(site + "/page/report?id=cuts&doc=narrative")[1].decode("utf-8")
 
 
@@ -239,6 +250,17 @@ def test_descriptions_are_reviewed_without_an_annotation(ws, tmp_path):
     status = ws.status(ws.entry("cuts"))
     assert status["score"]["annotated"] is False and status["score"]["description_pending"] == 2
     assert status["score"]["beat_precision"] is None
+    # The score is of this observation as long as the observation says the same, whenever its file was written.
+    import os
+    scored = ws.eval_dir(ws.entry("cuts")) / "metrics.json"
+    later = scored.stat().st_mtime + 100
+    os.utime(run / "observation.json", (later, later))
+    assert ws.status(ws.entry("cuts"))["score"] is not None
+    beats[1]["desc"] = "A 躺下"
+    (run / "observation.json").write_text(json.dumps({"video": "cuts", "characters": [], "shots": [2.0], "beats": beats}), encoding="utf-8")
+    os.utime(scored, (later + 100, later + 100))
+    assert ws.status(ws.entry("cuts"))["score"] is None
+    (run / "observation.json").write_text(json.dumps({"video": "cuts", "characters": [], "shots": [2.0], "beats": [dict(b, desc=d) for b, d in zip(beats, ("A 站著", "A 坐下"))]}), encoding="utf-8")
     # The run is started with the confirmed cuts only when there is an annotation.
     started = []
     ws.job.start = lambda kind, video, args, cwd: started.append(args)
