@@ -79,3 +79,9 @@ def test_the_file_the_page_saves_is_a_valid_annotation(tmp_path):
     annotation = golden.load_annotation(saved)
     assert annotation.video == "clip02" and annotation.shots[0] == 2.875
     assert annotation.beats[0].note == 'A 說 "hi"：轉頭' and annotation.beats[1].initiator is None
+
+
+def test_the_page_does_not_object_to_a_beat_that_runs_through_a_cut():
+    from pathlib import Path
+    page = (Path(__file__).parent.parent / "vpp" / "annotate.html").read_text(encoding="utf-8")
+    assert "跨越了剪接點" not in page and "拆成兩個" not in page

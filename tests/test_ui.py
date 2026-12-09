@@ -294,3 +294,15 @@ def test_cards_are_handed_to_comfyui_and_what_was_made_is_shown(ws, tmp_path):
     assert (made["made"], made["cards"], made["failed"], made["stale"]) == (1, 2, "記憶體不足", False)
     ws.configure({"comfyui.workflow": '"C:/wf/video.json"'})
     assert ws.state()["config"]["comfyui"] == "C:/wf/video.json"
+
+
+def test_the_annotation_page_offers_who_moved_first_only_once_a_cast_is_confirmed(ws, tmp_path):
+    assert ws.confirmed_cast(ws.entry("cuts")) == []
+    assert '"cast": []' in ws.page("annotate", "cuts")
+    run = tmp_path / "videos" / "cuts_output" / "run-abc"
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text("{}", encoding="utf-8")
+    (run / "cast_review.json").write_text(json.dumps({"shots": [], "characters": [
+        {"id": "B", "desc": "黑髮"}, {"id": "A", "desc": "白髮"}, {"id": "C", "desc": "路人", "minor": True}]}), encoding="utf-8")
+    assert ws.confirmed_cast(ws.entry("cuts")) == [{"id": "A", "desc": "白髮"}, {"id": "B", "desc": "黑髮"}]
+    assert '"cast": [{"id": "A", "desc": "白髮"}, {"id": "B", "desc": "黑髮"}]' in ws.page("annotate", "cuts")

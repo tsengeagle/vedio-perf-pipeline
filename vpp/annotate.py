@@ -55,9 +55,14 @@ def read_draft(path: Optional[Path]) -> dict:
 
 
 def build_page(
-    video: Path, out_dir: Path, video_id: str, golden: Optional[Path] = None, threshold: float = 0.3
+    video: Path, out_dir: Path, video_id: str, golden: Optional[Path] = None, threshold: float = 0.3,
+    cast: Optional[list[dict]] = None,
 ) -> tuple[Path, list[str]]:
-    """Write the page; returns its path and any notes the user should see."""
+    """Write the page; returns its path and any notes the user should see.
+
+    `cast`: the characters a person confirmed in the cast review ({id, desc}), when that has been done.
+    Beats are marked before anyone is told apart, so who moves first can only be chosen once there is a cast.
+    """
     video = Path(video).resolve()
     info = media.probe(video)
     notes = []
@@ -67,6 +72,7 @@ def build_page(
         notes.append(f"frame rate unknown; stepping assumes {DEFAULT_FPS:g} FPS")
     draft = read_draft(golden)
     data = {
+        "cast": [{"id": c["id"], "desc": c.get("desc", "")} for c in cast or []],
         "id": video_id,
         "video": video.as_uri(),
         "duration": info.duration,

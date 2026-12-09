@@ -45,6 +45,7 @@ pre{background:#0d0f11;border-radius:6px;padding:10px;font:13px ui-monospace,mon
 #status{color:#90e0a8;margin-left:8px}
 details{margin:8px 0} summary{cursor:pointer;color:#a0c4ff}
 table.keys td{padding:2px 12px 2px 0}
+[hidden]{display:none!important}
 </style>
 <div class="wrap">
   <div class="left">
@@ -90,7 +91,9 @@ table.keys td{padding:2px 12px 2px 0}
     <ul id="problems"></ul>
 
     <h2>角色</h2>
-    <div class="row"><span>畫面中需要區分的角色數</span><select id="chars"></select>
+    <p class="hint" id="noCast">還沒有做角色覆核，所以現在不用管誰是誰：只要標 beat 的起訖（和想寫的描述）。角色覆核存檔之後再回到這一頁，這裡會列出確認過的角色，每個 beat 就能選「誰先動」。</p>
+    <ul id="castList" hidden></ul>
+    <div class="row" id="charsRow" hidden><span>畫面中需要區分的角色數</span><select id="chars"></select>
       <span class="hint">依出場或由左到右的順序稱為 A、B、C…，全片固定。</span></div>
 
     <h2>鏡頭與剪接點（<span id="cutCount"></span>）</h2>
@@ -177,7 +180,8 @@ function shots() {
   const starts = [0, ...confirmed()];
   return starts.map((start, i) => {
     const end = i + 1 < starts.length ? starts[i + 1] : DATA.duration;
-    const beats = state.beats.filter((b) => b.start >= start - 1e-6 && b.start < end - 1e-6).length;
+    // A beat belongs to every shot it runs through: a person may mark one performance across a cut.
+    const beats = state.beats.filter((b) => b.start < end - 1e-6 && Math.max(b.start + 1e-3, b.end === null ? b.start : b.end) > start + 1e-6).length;
     return { n: i + 1, start, end, beats };
   });
 }
@@ -236,7 +240,6 @@ function flash(text) {
 // ---- output ----
 function problems() {
   const out = [];
-  const cuts = confirmed();
   const pending = state.cuts.filter((c) => c.state === "new").length;
   if (pending) out.push(["warn", `還有 ${pending} 個候選剪接點沒有確認`]);
   if (!state.beats.length) out.push(["err", "至少要有一個 beat"]);
@@ -247,7 +250,6 @@ function problems() {
     const name = `Beat ${i + 1}`;
     if (b.end === null) out.push(["err", `${name} 還沒有結束時間（選取它後按 E）`]);
     else if (b.end <= b.start) out.push(["err", `${name} 的結束時間要在開始之後`]);
-    else if (cuts.some((c) => c > b.start + 1e-6 && c < b.end - 1e-6)) out.push(["warn", `${name} 跨越了剪接點，請拆成兩個或縮短`]);
     if (b.initiator && LABELS.indexOf(b.initiator) >= state.characters) out.push(["err", `${name} 的主動者 ${b.initiator} 超出角色數`]);
     if (!b.note.trim()) out.push(["warn", `${name} 沒有描述`]);
   });
@@ -387,12 +389,14 @@ function renderBeats() {
   if (!state.beats.length) box.append(el("p", { className: "hint", textContent: "還沒有 beat。播放影片，在轉折開始時按 B。" }));
   state.beats.forEach((b, i) => {
     const pick = (e) => { if (e.target.tagName !== "BUTTON" && e.target.tagName !== "INPUT") select(i, true); };
-    const who = el("div", { className: "row" }, el("span", { textContent: "誰先動" }));
-    for (let k = 0; k < state.characters; k++) {
-      const label = LABELS[k];
-      who.append(btn(label, b.initiator === label ? "on" : "", () => { sel = i; b.initiator = b.initiator === label ? null : label; changed(); }));
-    }
-    who.append(el("span", { className: "hint", textContent: "看不出來就不選　類型" }));
+    const who = el("div", { className: "row" });
+    if (KNOWN.length) {
+      who.append(el("span", { textContent: "誰先動" }));
+      for (const label of KNOWN) {
+        who.append(btn(label, b.initiator === label ? "on" : "", () => { sel = i; b.initiator = b.initiator === label ? null : label; changed(); }));
+      }
+      who.append(el("span", { className: "hint", textContent: "看不出來就不選　類型" }));
+    } else who.append(el("span", { className: "hint", textContent: "類型" }));
     for (const [tag, zh, key] of TAGS) {
       who.append(btn(`${zh} ${key.toUpperCase()}`, b.tags.includes(tag) ? "on" : "", () => {
         sel = i;
@@ -453,6 +457,16 @@ function tick() {
 v.src = UI ? UI.video : DATA.video;
 $("dur").textContent = DATA.duration.toFixed(2);
 for (let k = 1; k <= LABELS.length; k++) $("chars").append(el("option", { textContent: k, value: k }));
+// Who can be chosen as moving first: the cast a person confirmed. Before that review nobody is told apart yet;
+// a file that already names initiators (written by hand, or before this page asked) keeps its own count.
+const CAST = DATA.cast || [];
+const named = state.beats.some((b) => b.initiator);
+if (CAST.length) state.characters = Math.max(state.characters, ...CAST.map((c) => LABELS.indexOf(c.id) + 1));
+const KNOWN = CAST.length ? CAST.map((c) => c.id) : named ? [...LABELS.slice(0, state.characters)] : [];
+$("noCast").hidden = CAST.length > 0 || named;
+$("castList").hidden = !CAST.length;
+$("castList").replaceChildren(...CAST.map((c) => el("li", null, el("b", { textContent: c.id }), "　" + c.desc)));
+$("charsRow").hidden = CAST.length > 0 || !named;
 $("chars").value = state.characters;
 $("chars").onchange = () => { state.characters = Number($("chars").value); changed(); };
 $("rate").onchange = () => { v.playbackRate = Number($("rate").value); };
@@ -514,7 +528,7 @@ document.addEventListener("keydown", (e) => {
   else if (tag && beat) { beat.tags = beat.tags.includes(tag[0]) ? beat.tags.filter((t) => t !== tag[0]) : [...beat.tags, tag[0]]; changed(); }
   else if (/^[0-8]$/.test(key) && beat) {
     const n = Number(key);
-    if (n <= state.characters) { beat.initiator = n ? LABELS[n - 1] : null; changed(); }
+    if (n === 0 || KNOWN.includes(LABELS[n - 1])) { beat.initiator = n ? LABELS[n - 1] : null; changed(); }
   } else return;
   e.preventDefault();
 });
