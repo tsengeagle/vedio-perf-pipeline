@@ -93,3 +93,29 @@ def test_threshold_is_part_of_the_run_identity(three_shots, server, tmp_path):
     a, _ = go(three_shots, make_cfg(server), tmp_path)
     b, _ = go(three_shots, make_cfg(server, sampling={"scene_threshold": 0.5}), tmp_path)
     assert a != b
+
+
+def test_beats_a_person_marked_are_the_beats_also_through_a_cut(three_shots, server, tmp_path):
+    from vpp import gates
+    cfg = make_cfg(server)
+    plain, _ = go(three_shots, cfg, tmp_path)
+    assert [b["shot"] for b in load(plain, "observation.json")["beats"]] == [1, 2, 3]
+    # One beat from inside the first shot to inside the second (the cut is at 2.0), one for the rest of the second.
+    run_dir, _ = go(three_shots, cfg, tmp_path, beats=[(1.0, 3.0), (3.0, 4.0)])
+    assert run_dir == plain   # the same run: who is who was settled per shot and stays
+    obs = load(run_dir, "observation.json")
+    assert obs["beat_unit"] == "annotation"
+    spans = [(b["start"], b["end"], b.get("unit")) for b in obs["beats"]]
+    assert spans[1:3] == [(1.0, 3.0, "annotation"), (3.0, 4.0, "annotation")]
+    # Outside the marked beats the model's own stand: before 1.0 and the third shot.
+    assert spans[0][:2] == (0.0, 1.0) and spans[0][2] is None and spans[-1][2] is None
+    crossing = obs["beats"][1]
+    assert len(crossing["sources"]) == 2 and all(1.0 - 0.01 <= k["time"] <= 3.0 + 0.01 for k in crossing["keyframes"])
+    # No request runs over an edge of a marked beat.
+    plan = [(r["start"], r["end"]) for r in (load(run_dir, f"segments/{p.name}") for p in sorted((run_dir / "segments").glob("s*.json")))]
+    assert all(not (a < edge < b) for a, b in plan for edge in (1.0, 3.0))
+    g5 = next(g for g in gates.evaluate(run_dir)["gates"] if g["id"] == "G5")
+    assert "跨越剪接點" not in g5["reason"]
+    # An edge right beside a cut makes no sliver of a request.
+    again, _ = go(three_shots, cfg, tmp_path / "b", beats=[(0.0, 2.2)])
+    assert all(r["end"] - r["start"] >= 0.5 for r in (load(again, f"segments/{p.name}") for p in sorted((again / "segments").glob("s*.json"))))

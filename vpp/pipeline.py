@@ -385,10 +385,13 @@ def run(
     log: Callable[[str], None] = print,
     backoff: float = 2.0,
     cuts: Optional[list[float]] = None,
+    beats: Optional[list[tuple[float, float]]] = None,
 ) -> tuple[Path, dict]:
     """Run (or resume) the observation pipeline. Returns the run directory and health metrics.
 
     `cuts`: the cuts a person confirmed (an annotation's). Without them the detection's are used as they are.
+    `beats`: the beats a person marked, as (start, end). The observation is cut at their edges and its records
+    are merged into exactly these beats, across cuts where the person said so; elsewhere the model's own apply.
     """
     started = time.monotonic()
     video = Path(video).resolve()
@@ -420,6 +423,15 @@ def run(
     timeline, sounds, audio_status = _audio_timeline(video, info, cfg, run_dir, transcriber)
     detected = _detected_cuts(video, cfg, run_dir, confirmed)
     plan = _plan(video, info, cfg, prompts, run_dir, stats, log, backoff, detected)
+    units = sorted((round(float(s), 3), round(float(e), 3)) for s, e in beats or [])
+    if units:
+        # A request ends where a marked beat ends, so that no record belongs to two of them. An edge next to
+        # a cut or to another edge would leave a sliver nothing can be seen in.
+        edges: list[float] = []
+        for edge in sorted({t for unit in units for t in unit}):
+            if all(abs(edge - other) >= 0.5 for other in [0.0, info.duration, *(detected or []), *edges]):
+                edges.append(edge)
+        plan = split_at_cuts(plan, edges)
     segments = build_segments(plan, cfg)
 
     records: list[dict] = []
@@ -488,7 +500,8 @@ def run(
         iv = segment.interval
         cache = run_dir / "segments" / f"s{segment.n:04d}.json"
         record = _read_json(cache)
-        if record is None or record["status"] != llm.OK or record.get("cast") != told:
+        # The requests are numbered in order; marking beats moves their edges, and an answer about another stretch is no answer.
+        if record is None or record["status"] != llm.OK or record.get("cast") != told or (record["start"], record["end"]) != (iv.start, iv.end):
             log(f"[observe] {segment.n}/{len(segments)} {iv.start:.1f}s-{iv.end:.1f}s ({iv.tier})")
             paths = media.extract_frames(
                 video, run_dir / "frames" / f"s{segment.n:04d}", segment.frames, cfg.sampling.vlm_image_max_width
@@ -545,11 +558,11 @@ def run(
         beat["shot"] = 1 + sum(cut <= beat["start"] + 1e-6 for cut in shots)
 
     segment_beats, phase_stats = beats, None
-    if cfg.beats.unit == "phase" and beats:
+    if (cfg.beats.unit == "phase" or units) and beats:
         system = (PROMPT_DIR / "merge.md").read_text(encoding="utf-8").strip()
         beats, phase_stats = phases.consolidate(
             run_dir, cfg.llm, system, (PROMPT_DIR / "merge_people.md").read_text(encoding="utf-8").strip(), segment_beats, characters, setting, timeline,
-            cfg.beats.similarity, cfg.beats.max_seconds, ask_json, log, backoff)
+            cfg.beats.similarity, cfg.beats.max_seconds, ask_json, log, backoff, units)
         stats["llm_calls"] += phase_stats["calls"]
         for key in ("prompt_tokens", "completion_tokens"):
             stats[key] += phase_stats[key]
@@ -571,7 +584,7 @@ def run(
         "video": video.stem, "characters": characters, "setting": setting, "shots": shots,
         "shots_source": "標註（人工確認，與偵測結果不同）" if confirmed is not None else "model" if detected is None
         else f"ffmpeg scene score > {cfg.sampling.scene_threshold:g}" + ("，經人工確認" if by_person else ""),
-        "model_shots": model_cuts, "beat_unit": cfg.beats.unit, "beats": beats,
+        "model_shots": model_cuts, "beat_unit": "annotation" if units else cfg.beats.unit, "beats": beats,
     }
     if scanned is not None:
         observation["cast"] = scanned
