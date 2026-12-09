@@ -33,8 +33,16 @@ code{font:13px ui-monospace,monospace;color:#c8d4e8}
 .n{font-weight:700;color:#ffb020;margin-right:8px}
 .frames{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
 .frames figure{margin:0}
-.frames img{height:190px;border-radius:4px;display:block;cursor:zoom-in}
-.frames img.zoom{height:auto;max-width:100%;cursor:zoom-out}
+.frames img{height:190px;border-radius:4px;display:block}
+.frames .pic{position:relative;cursor:zoom-in}
+.frames .pic svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.frames .pic.zoom{cursor:zoom-out}
+.frames .pic.zoom img{height:auto;max-width:100%}
+body.nobones .frames .pic svg{display:none}
+.before,.measured{background:#0d0f11;border-radius:6px;padding:8px 10px;margin:6px 0;font-size:14px;line-height:1.5}
+.before{border-left:3px solid #8a909a;color:#b8bec8}.before .who,.measured .who{font-size:12px;color:#8a909a;margin-bottom:4px}
+.before .said{color:#ffd479;margin-top:4px}
+.measured{border-left:3px solid #4cc9f0}.measured ul{margin:0;padding-left:1.2em}
 .frames figcaption{font:12px ui-monospace,monospace;color:#8a909a}
 .item input[type=text]{flex:1;min-width:260px}
 video{max-height:300px;max-width:100%;background:#000;border-radius:6px;display:block;margin:6px 0}
@@ -50,6 +58,9 @@ details{margin:6px 0} summary{cursor:pointer;color:#a0c4ff}
     <span id="progress"></span><span id="status"></span>
   </div>
   <div id="cast" hidden></div>
+  <p class="hint" id="poseNote" hidden style="border:1px solid #4cc9f0;padding:.5em .8em;border-radius:6px">這次觀察用了姿態偵測。每一筆多了藍色邊的「姿態量測」，關鍵幀上畫了骨架（白點是手腕，字母是角色）。
+    覆核的重點：描述裡<b>手的位置、誰有移動、往哪邊移動、兩個人誰在左誰在右</b>，有沒有和量測一致；量測本身看起來不對（骨架畫錯人、手腕位置離譜）也請在備註寫下來。
+    灰色邊的是上一次同一段的描述和你當時的判定，可以對照這次有沒有改善。<label><input type="checkbox" id="showBones" checked> 顯示骨架</label></p>
   <p class="hint" id="labelNote" hidden style="border:1px solid #c80;padding:.5em .8em;border-radius:6px"></p>
   <p class="hint">存檔位置：<code id="target"></code> <button id="copyPath">複製路徑</button>　<span id="saveHint"></span></p>
   <details>
@@ -265,11 +276,26 @@ function card(i, number) {
     }
     item.append(player);
   }
+  if (e.previous) {
+    const p = e.previous, zh = { correct: "正確", partial: "部分", wrong: "錯誤" }[p.verdict] || p.verdict;
+    item.append(el("div", { className: "before" },
+      el("div", { className: "who", textContent: `上一次同一段的描述（你判：${zh}${p.errors.length ? "；" + p.errors.map((k) => ERROR_ZH[k] || k).join("、") : ""}）` }),
+      el("div", { textContent: p.desc }),
+      p.comment ? el("div", { className: "said", textContent: "你的備註：" + p.comment }) : ""));
+  }
+  if (e.measured) {
+    item.append(el("div", { className: "measured" },
+      el("div", { className: "who", textContent: "姿態量測（姿態模型量到的；模型寫這段描述時被告知了這些，並被要求不得矛盾）" }),
+      e.measured.length ? el("ul", null, ...e.measured.map((line) => el("li", { textContent: line })))
+        : el("div", { className: "hint", textContent: "這一段沒有量到確認過的角色" })));
+  }
   const frames = el("div", { className: "frames" });
   e.images.forEach((src, k) => {
     const img = el("img", { src: viaUi(src), loading: "lazy", title: "點一下放大／縮小" });
-    img.onclick = () => img.classList.toggle("zoom");
-    frames.append(el("figure", null, img, el("figcaption", { textContent: (e.keyframes[k] || "").split("/").pop() })));
+    const pic = el("div", { className: "pic" }, img);
+    if (e.people && e.people[k] && e.people[k].length) pic.append(bones(e.people[k]));
+    pic.onclick = () => pic.classList.toggle("zoom");
+    frames.append(el("figure", null, pic, el("figcaption", { textContent: (e.keyframes[k] || "").split("/").pop() })));
   });
   if (!e.images.length) frames.append(el("span", { className: "hint", textContent: e.keyframes.length ? "找不到關鍵幀的圖檔（執行目錄可能已移動）" : "模型沒有引用關鍵幀" }));
   item.append(frames);
@@ -289,6 +315,22 @@ function card(i, number) {
   note.oninput = () => { e.comment = note.value; try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch (err) { /* ignore */ } };
   item.append(el("div", { className: "row" }, note));
   return item;
+}
+// The joints the pose model measured, over the evidence frame; the wrists stand out because they are what is checked.
+const SVG = "http://www.w3.org/2000/svg", TINTS = ["#ff5a5a", "#4cc9f0", "#ffd166", "#7dff5a", "#c77dff", "#ff9f1c", "#9aa0aa", "#f72585"];
+const BONES = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]];
+function bones(people) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 1000 1000");
+  svg.setAttribute("preserveAspectRatio", "none");
+  const add = (name, attrs, text) => { const n = document.createElementNS(SVG, name); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text) n.textContent = text; svg.append(n); };
+  for (const p of people) {
+    const color = TINTS[Math.max(0, "ABCDEFGH".indexOf(p.id)) % TINTS.length], j = p.joints, ok = (n) => j[n] && j[n][2] >= (DATA.joint || 0.5);
+    for (const [a, b] of BONES) if (ok(a) && ok(b)) add("line", { x1: 1000 * j[a][0], y1: 1000 * j[a][1], x2: 1000 * j[b][0], y2: 1000 * j[b][1], stroke: color, "stroke-width": 2.5, "vector-effect": "non-scaling-stroke" });
+    for (const n of [9, 10]) if (ok(n)) add("circle", { cx: 1000 * j[n][0], cy: 1000 * j[n][1], r: 10, fill: "#fff", stroke: "#000", "stroke-width": 1, "vector-effect": "non-scaling-stroke" });
+    add("text", { x: 1000 * p.box[0] + 8, y: 1000 * p.box[1] + 60, fill: color, stroke: "#000", "stroke-width": 1.5, "paint-order": "stroke", "font-size": 60, "font-weight": 700 }, p.id);
+  }
+  return svg;
 }
 function render() {
   if (player) player.remove();
@@ -349,6 +391,8 @@ document.addEventListener("keydown", (e) => {
 });
 // A focused button would swallow the next key press, so focus never stays on one.
 document.addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
+$("poseNote").hidden = !DATA.posed;
+$("showBones").onchange = () => document.body.classList.toggle("nobones", !$("showBones").checked);
 render();
 </script>
 </html>

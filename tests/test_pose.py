@@ -128,3 +128,14 @@ def test_everyone_is_measured_and_followed_through_each_shot(clip, tmp_path, mon
     picture = np.random.default_rng(0).random((64, 128))
     dx, sure = pose._shift(picture, np.roll(picture, 5, axis=1), np)
     assert dx == 5 and sure > 0.5
+
+
+def test_the_reviewer_is_shown_what_was_measured_for_each_beat_and_on_its_evidence_frames():
+    joints = [[0.5, 0.2, 0.9]] * 17
+    measured = {1: {"A": [{"time": t / 4, "box": [0.4, 0.1, 0.6, 0.9], "joints": joints, "pan": 0.0} for t in range(8)]}, 2: {}}
+    shots = [{"shot": 1, "start": 0.0, "end": 2.0}, {"shot": 2, "start": 2.0, "end": 4.0}]
+    beats = [{"start": 0.0, "end": 2.0, "keyframes": [{"time": 1.0, "file": "keyframes/a.png"}]},
+             {"start": 2.0, "end": 4.0, "keyframes": [{"time": 3.0, "file": "keyframes/b.png"}]}]
+    shown = pose.for_review(measured, shots, beats)
+    assert shown["beats"][0] and all(line.startswith("A") for line in shown["beats"][0]) and shown["beats"][1] == []
+    assert [p["id"] for p in shown["keyframes"]["keyframes/a.png"]] == ["A"] and shown["keyframes"]["keyframes/b.png"] == []

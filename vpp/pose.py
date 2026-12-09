@@ -321,5 +321,28 @@ def lines(measured: dict, shot: int, start: float, end: float, joint: float = 0.
     return out
 
 
+def for_review(measured: dict, shots: list[dict], beats: list[dict], joint: float = 0.5) -> dict:
+    """What the person reviewing the descriptions is shown: per beat the lines the observation was told, and per
+    evidence frame the people measured nearest to it ({"beats": [[line]], "keyframes": {file: [{id, box, joints}]}})."""
+    told, frames = [], {}
+    for beat in beats:
+        parts = [(s["shot"], max(beat["start"], s["start"]), min(beat["end"], s["end"])) for s in shots]
+        parts = [(shot, a, b) for shot, a, b in parts if b - a > 0.2]
+        said = []
+        for shot, a, b in parts:
+            said += [(f"鏡頭 {shot}：" + line[2:] if len(parts) > 1 else line[2:]) for line in lines(measured, shot, a, b, joint)]
+        told.append(said)
+        for kf in beat.get("keyframes") or []:
+            shot = next((s["shot"] for s in shots if s["start"] - 1e-6 <= kf["time"] < s["end"]), None)
+            people = []
+            for who, seen in sorted((measured.get(shot) or {}).items()):
+                near = min(seen, key=lambda p: abs(p["time"] - kf["time"]))
+                if abs(near["time"] - kf["time"]) <= 0.13:
+                    people.append({"id": who, "box": near["box"], "joints": near["joints"]})
+            if kf.get("file"):
+                frames[kf["file"]] = people
+    return {"beats": told, "keyframes": frames, "joint": joint}
+
+
 HEADER = ("### 姿態量測（另一個模型逐格量到的關節位置。手的位置、人有沒有移動以這裡為準，不要寫出與它矛盾的動作；"
           "這裡沒有列的事不代表沒有發生）")

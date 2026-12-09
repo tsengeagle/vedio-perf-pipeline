@@ -306,3 +306,16 @@ def test_the_annotation_page_offers_who_moved_first_only_once_a_cast_is_confirme
         {"id": "B", "desc": "黑髮"}, {"id": "A", "desc": "白髮"}, {"id": "C", "desc": "路人", "minor": True}]}), encoding="utf-8")
     assert ws.confirmed_cast(ws.entry("cuts")) == [{"id": "A", "desc": "白髮"}, {"id": "B", "desc": "黑髮"}]
     assert '"cast": [{"id": "A", "desc": "白髮"}, {"id": "B", "desc": "黑髮"}]' in ws.page("annotate", "cuts")
+
+
+def test_a_run_uses_the_threshold_the_cuts_of_this_video_were_found_with(ws, tmp_path):
+    started = []
+    ws.job.start = lambda kind, video, args, cwd: started.append(args)
+    ws.detect("cuts", 0.07)
+    ws.run("cuts", False)
+    assert started[0][started[0].index("--scene-threshold") + 1] == "0.07"
+    run = tmp_path / "videos" / "cuts_output" / "run-abc"
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text("{}", encoding="utf-8")
+    (run / "shots.json").write_text(json.dumps({"threshold": 0.2, "cuts": [2.0]}), encoding="utf-8")
+    assert ws.status(ws.entry("cuts"))["run"]["threshold"] == 0.2
