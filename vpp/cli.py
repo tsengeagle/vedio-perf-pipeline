@@ -167,7 +167,9 @@ def golden_check(directory: str) -> int:
             report("WARN", f"{path.name}: no sha256 in manifest (sha256: {store.sha256_file(local)})")
         for problem in problems:
             report("FAIL", f"{path.name}: {problem}")
-        if not problems:
+        if not problems and not ann.beats:
+            report("WARN", f"{path.name}: {len(ann.shots)} cuts confirmed, no beats yet: nothing to score")
+        elif not problems:
             report("PASS", f"{path.name}: {len(ann.beats)} beats, {len(ann.shots)} cuts")
     for path in sorted((root / "reviews").glob("*.yaml")):
         try:
@@ -197,6 +199,9 @@ def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None, video
     """`ann`: the annotation, or None for a video nobody annotated: its descriptions are still put up for review."""
     pred = json.loads(pred_path.read_text(encoding="utf-8"))
     name = ann.video if ann is not None else pred["video"]
+    if ann is not None and not ann.beats:
+        ann = None   # only the cuts are confirmed so far: there is nothing to score against
+        print("the annotation has no beats yet: only the descriptions are put up for review")
     metrics = scoring.score(pred, ann.model_dump() if ann is not None else {})
     metrics["annotated"] = ann is not None
     # Which observation was scored: its file is written again by every run, also when nothing in it changed.
@@ -325,8 +330,8 @@ def _run_one(video: Path, cfg, out, args) -> int:
             print(f"cuts: {len(cuts)} confirmed in {args.cuts_from}")
         marked = None
         if getattr(args, "beats_from", None):
-            marked = [(b.start, b.end) for b in golden.load_annotation(Path(args.beats_from)).beats]
-            print(f"beats: {len(marked)} marked in {args.beats_from}")
+            marked = [(b.start, b.end) for b in golden.load_annotation(Path(args.beats_from)).beats] or None
+            print(f"beats: {len(marked or [])} marked in {args.beats_from}" + ("" if marked else "; the model cuts them"))
         run_dir, health = pipeline.run(video, cfg, out, cuts=cuts, beats=marked)
     except cast.ReviewPending as pending:
         print(f"[paused] the cast scan is done and needs your review.\n"

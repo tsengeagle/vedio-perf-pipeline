@@ -185,10 +185,21 @@ function card(v, state) {
     : mark(`${v.cuts.length} 個剪接點（${v.cuts.length + 1} 個鏡頭，門檻 ${v.threshold}）`);
   // The run there is was cut with another threshold than the one set here now.
   const differs = v.cuts !== null && !!(v.run && v.run.threshold) && v.threshold !== v.run.threshold;
+  // The cuts confirmed in the annotation are not the ones the results there are of: the next run starts over.
+  const same = (x, y) => x.length === y.length && x.every((t, i) => Math.abs(t - y[i]) < 0.05);
+  const cutsChanged = !!(v.annotation && !v.annotation.error && run && run.cuts) && !same(v.annotation.cuts, run.cuts);
 
-  const ann = !v.annotation ? mark("沒有標註（選做）：剪接點用偵測到的，beat 由模型切", "todo")
-    : v.annotation.error ? mark("檔案讀不進來：" + v.annotation.error, "err")
-    : mark(`已標註：${v.annotation.beats} 個 beat、${v.annotation.shots - 1} 個剪接點`, "done");
+  const a = v.annotation && !v.annotation.error ? v.annotation : null;
+  // Step 1: the cuts make the shots the cast scan goes through, so they are settled before it.
+  const confirmText = v.annotation && v.annotation.error ? mark("標註檔讀不進來：" + v.annotation.error, "err")
+    : !a ? mark("選做：不確認就用偵測到的", "todo")
+    : a.pending ? mark(`已確認 ${a.shots - 1} 個；另有 ${a.pending} 個偵測到的候選還沒說是不是`, "err")
+    : mark(`已確認 ${a.shots - 1} 個剪接點`, "done");
+  // Step 4: beats name who moves first, which is known once the cast is reviewed.
+  const castSaved = !!(run && run.cast_saved);
+  const ann = a && a.beats ? mark(`已標 ${a.beats} 個 beat`, "done")
+    : !castSaved ? mark("角色覆核存檔之後（選做）", "todo")
+    : mark("選做：沒有標就由模型切 beat", "todo");
 
   const firstText = running && !scanned ? mark("角色掃描中…") : !run ? mark("還沒掃描", "todo")
     : stage === "started" ? mark("上次沒有跑完，再按一次會接續") : mark("角色掃描完成", "done");
@@ -214,8 +225,8 @@ function card(v, state) {
 
   const s = v.score;
   const canReview = !!(run && stage === "done");
-  const canScore = canReview && !!(v.annotation && !v.annotation.error);
-  const scoreText = !annotated ? mark("有標註才能評分（選做）", "todo") : !s || !s.annotated ? mark(canScore ? "還沒評分" : "需要觀察結果", "todo")
+  const canScore = canReview && !!(a && a.beats);
+  const scoreText = !(a && a.beats) ? mark("有標 beat 才能評分（選做）", "todo") : !s || !s.annotated ? mark(canScore ? "還沒評分" : "需要觀察結果", "todo")
     : el("table", { className: "m" },
         el("tr", null, el("td", { textContent: "剪接點" }), el("td", { textContent: `精確率 ${pct(s.shot_precision)}　召回率 ${pct(s.shot_recall)}` })),
         el("tr", null, el("td", { textContent: "beat" }), el("td", { textContent: `精確率 ${pct(s.beat_precision)}　召回率 ${pct(s.beat_recall)}　起點平均誤差 ${pct(s.beat_start_mae)} 秒　主動者 ${pct(s.initiator_accuracy)}` })),
@@ -243,30 +254,34 @@ function card(v, state) {
     el("div", { className: "steps" },
       ...step("1", "剪接偵測", v.cuts !== null ? "done" : "todo", 0, cuts, threshold,
         el("button", { textContent: "重新偵測", disabled: !idle, onclick: () => slow("偵測剪接點", "/api/detect", { id: v.id, threshold: threshold.value }) })),
-      ...step("2", "標註（選做）", annotated ? "done" : "", t.annotation, ann, link(v.annotation ? "修改標註" : "開始標註", "/page/annotate?id=" + id, true, false)),
+      ...step("2", "確認剪接點（選做）", a && !a.pending ? "done" : "", t.annotation, confirmText,
+        link(a ? "修改剪接點" : "確認剪接點", "/page/annotate?id=" + id, true, false)),
       ...step("3", "角色掃描", st(scanned, "run"), t.scan, firstText, firstBtn),
       ...step("4", "角色覆核", st(stage === "reviewed" || (stage === "done" && run.cast_saved), "cast"), t.cast, castText,
         link(run && run.cast_saved && stage !== "review" ? "修改角色覆核" : "開啟角色覆核頁", "/page/cast?id=" + id, !!(run && run.cast_page), next === "cast")),
-      ...step("5", "觀察", st(stage === "done", "rerun"), t.run, againText, againBtn),
-      ...step("6", "描述覆核", st(reviewed, "review"), 0, reviewText, link("開啟描述覆核頁", "/page/review?id=" + id, canReview, next === "review")),
-      ...step("7", "評分（選做）", annotated && s && s.annotated ? "done" : "", t.score, scoreText,
+      ...step("5", "標註 beat（選做）", a && a.beats ? "done" : "", t.annotation, ann,
+        link(a && a.beats ? "修改 beat" : "標註 beat", "/page/annotate?id=" + id, castSaved, false)),
+      ...step("6", "觀察", st(stage === "done", "rerun"), t.run, againText, againBtn),
+      ...step("7", "描述覆核", st(reviewed, "review"), 0, reviewText, link("開啟描述覆核頁", "/page/review?id=" + id, canReview, next === "review")),
+      ...step("8", "評分（選做）", annotated && s && s.annotated ? "done" : "", t.score, scoreText,
         el("button", { textContent: s && s.annotated ? "重新評分" : "評分", disabled: !idle || !canScore, onclick: () => post("/api/score", { id: v.id }) })),
-      ...step("8", "生成卡與短文", st(texted, "text"), t.text, textText,
+      ...step("9", "生成卡與短文", st(texted, "text"), t.text, textText,
         el("button", { textContent: tx && tx.narrative ? "重新產生" : "產生生成卡與短文", className: next === "text" ? "next" : "",
           disabled: !idle || stage !== "done", onclick: () => post("/api/text", { id: v.id }) })),
-      ...step("9", "ComfyUI 生成", gen && gen.made && !gen.stale ? "done" : "", t.generated, genText,
+      ...step("10", "ComfyUI 生成", gen && gen.made && !gen.stale ? "done" : "", t.generated, genText,
         el("button", { textContent: gen ? "重新生成" : "交給 ComfyUI 生成", disabled: !idle || !(tx && tx.cards) || !state.config.comfyui,
           onclick: () => post("/api/generate", { id: v.id }) }),
         link("看生成結果", "/page/report?id=" + id + "&doc=generated", !!gen, false)),
-      ...step("10", "報告", "", 0, el("span", { className: "hint", textContent: run ? run.dir : "" }),
+      ...step("11", "報告", "", 0, el("span", { className: "hint", textContent: run ? run.dir : "" }),
         link("開啟報告", "/page/report?id=" + id, !!(run && stage === "done"), false),
         el("button", { textContent: "從清單移除", disabled: !idle, onclick: () => { if (confirm(`把 ${v.id} 從清單移除？影片與結果的檔案都不會刪；之後要再列出來，用「加入影片」加回來。`)) post("/api/remove", { id: v.id }); } }))));
   if (differs) box.append(el("p", { className: "warn", textContent:
     `目前的結果是用門檻 ${v.run.threshold} 切鏡頭做出來的，這裡現在設的是 ${v.threshold}。下一次按「開始掃描角色」或「重新觀察」會用 ${v.threshold}，`
     + `並另開一個執行目錄：角色掃描、角色覆核、觀察都會重做。不想重做就把門檻改回 ${v.run.threshold} 再按「重新偵測」。` }));
-  if (next === "cast" && t.scan && t.annotation && t.scan < t.annotation) box.append(el("p", { className: "hint", textContent:
-    `第 3 步在 ${when(t.scan)} 已經做過（比標註早），所以接下來是角色覆核。想讓模型重新認一次角色，按第 3 步的「重新掃描角色」。` }));
-  if (stage === "review") box.append(el("p", { className: "hint", textContent: "開啟角色覆核頁，確認每個鏡頭並按儲存，再回來按「開始觀察」。角色代號請和標註用的一致。" }));
+  if (cutsChanged) box.append(el("p", { className: "warn", textContent:
+    `標註裡確認的剪接點（${v.annotation.cuts.length} 個）和目前結果用的（${run.cuts.length} 個）不同。下一次按「開始觀察」或「重新觀察」會照標註的剪接點切鏡頭，`
+    + "並另開一個執行目錄：角色掃描、角色覆核都要重做。這不是你要的，就到「確認剪接點」把剪接點改回來。" }));
+  if (stage === "review") box.append(el("p", { className: "hint", textContent: "開啟角色覆核頁，確認每個鏡頭並按儲存，再回來按「開始觀察」。要自己標 beat 的話，存檔後先做第 5 步再開始觀察。" }));
   if (s && s.label_map && Object.entries(s.label_map).some(([a, b]) => a !== b)) box.append(el("p", { className: "warn", textContent:
     "這次觀察的角色代號和標註不一致（" + Object.entries(s.label_map).map(([a, b]) => `觀察的 ${a} 是標註的 ${b}`).join("、") + "）；分數已自動對應。" }));
   return box;

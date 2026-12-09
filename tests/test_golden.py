@@ -37,13 +37,19 @@ def test_load_valid_annotation(tmp_path):
         GOOD.replace("shots: [12.4]", "shots: [9, 3]"), # unsorted cuts
         GOOD.replace("initiator: A", "initiator: C"),   # label beyond character count
         GOOD.replace("note:", "nota:"),                 # typo in key
-        "video: x\nbeats: []\n",                        # nothing to score
+        GOOD.replace("shots: [12.4]", "shots: [12.4]\nnot_cuts: [12.4]"),  # a cut and not a cut
+        GOOD.replace("shots: [12.4]", "shots: [12.4]\nnot_cuts: [9, 3]"),  # unsorted rejections
         "- just a list\n",
     ],
 )
 def test_invalid_annotation_rejected(tmp_path, bad):
     with pytest.raises(GoldenError):
         load_annotation(_write(tmp_path, bad))
+
+
+def test_only_the_cuts_can_be_confirmed_before_the_beats(tmp_path):
+    ann = load_annotation(_write(tmp_path, "video: x\nshots: [2.5]\nnot_cuts: [7.1]\n"))
+    assert ann.shots == [2.5] and ann.not_cuts == [7.1] and ann.beats == []
 
 
 def test_check_against_duration(tmp_path):

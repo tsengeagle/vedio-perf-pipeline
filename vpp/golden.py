@@ -37,12 +37,18 @@ class Annotation(_Strict):
     video: str = Field(min_length=1)
     characters: int = Field(2, ge=1, le=len(_LABELS))
     shots: list[float] = []
-    beats: list[Beat] = Field(min_length=1)
+    # Detected candidates a person said are not cuts: kept so that they are not asked about again.
+    not_cuts: list[float] = []
+    # Empty while only the cuts are confirmed: beats are marked after the cast review, and such a file scores nothing.
+    beats: list[Beat] = []
 
     @model_validator(mode="after")
     def _check(self) -> "Annotation":
-        if any(s <= 0 for s in self.shots) or self.shots != sorted(set(self.shots)):
-            raise ValueError("shots must be positive, ascending and unique")
+        for name, times in (("shots", self.shots), ("not_cuts", self.not_cuts)):
+            if any(s <= 0 for s in times) or times != sorted(set(times)):
+                raise ValueError(f"{name} must be positive, ascending and unique")
+        if set(self.shots) & set(self.not_cuts):
+            raise ValueError("a time cannot be both in shots and in not_cuts")
         allowed = set(_LABELS[: self.characters])
         for beat in self.beats:
             if beat.initiator is not None and beat.initiator not in allowed:

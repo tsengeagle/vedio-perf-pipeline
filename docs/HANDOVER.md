@@ -388,6 +388,20 @@ clip02 六筆全對、clip04 六筆全錯，證實了先前的擔心：clip02 �
 
 Mac 上遇到的問題請補進這一節。
 
+2026-12-09 晚上第一次在 Mac mini（Apple Silicon、32 GB）上跑，記下來的事：
+
+| 事情 | 經過與處理 |
+|---|---|
+| 模型 | `mradermacher/Qwen3-VL-8B-Instruct-abliterated-GGUF` 的 Q4_K_M 加 `mmproj-f16`，`--identifier qwen3-vl-8b-instruct-abliterated`。和 Windows 是否同一個量化版沒有記錄，成績分開記 |
+| `lms get` 下載中斷 | 下到 18% 顯示 aborted。改用 `curl -L -C - --retry 5` 直接從 Hugging Face 下載到 `~/.lmstudio/models/<作者>/<repo>/`。**不要拿 LM Studio 的 `downloading_*.part` 來續傳**：內容和原檔開頭對不上，接出來的檔比原檔大，是壞的。下完用 Hugging Face 的 content-length 比對大小。LM Studio 程式之後會自己把中斷的下載接回去，要在下載面板取消 |
+| LM Studio 認不出 mmproj | 自己下載的 `<名稱>.mmproj-f16.gguf` 不被當成視覺模組，`lms ls` 的 vision 是 False，請求帶圖會被拒。改名成 `mmproj-<名稱>-f16.gguf` 就認得 |
+| 沒載入就送請求 | LM Studio 自動載入，用的是 context 8192、parallel 4。先照 README 用 `lms load ... -c 16384 --parallel 1` 載好再跑 |
+| 結構化輸出 | `vpp doctor` 的 model test 通過，`response_format: json_schema` 在 Mac 的 LM Studio + GGUF 可用 |
+| faster-whisper | CPU 可用；它提示 Apple Silicon 可以試 `device="mps"`，還沒試。sspd-095-ub-part1 整段沒有轉出語音（217 秒全記成停頓），是否本來就沒有對白待確認 |
+| 重複的 libavdevice | 啟動時 objc 警告 `av`（faster-whisper）和 `cv2` 各帶一份 `libavdevice`，說可能造成崩潰。這次沒出事，先觀察 |
+| 第一次執行 | sspd-095-ub-part1，門檻 0.07，3 個剪接點、4 個鏡頭；角色掃描到停在覆核約 4 分 40 秒。認出 A（女性）、B（男性），4 個鏡頭都對 |
+| 標註把剪接點清空 | 在標註頁沒確認候選剪接點就存檔，`shots: []`，介面因此用 0 個剪接點另開執行目錄、角色掃描重做。已改成候選都要回答才能存，並把順序改成「確認剪接點 → 角色掃描 → 角色覆核 → 標 beat → 觀察」，見 `docs/PIPELINE_FLOW.md` |
+
 #### 收工前：流程文件、兩個修正、步驟歷史（PR #49–#51，都還沒合併）
 
 使用者要釐清流程裡誰相依誰、哪些動作可以單獨做或重做。整理的過程找到兩個問題，接著使用者要求修掉，並問介面能不能列出每個動作跑過的歷史。

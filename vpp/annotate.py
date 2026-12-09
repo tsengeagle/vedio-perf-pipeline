@@ -24,7 +24,7 @@ def _number(value) -> Optional[float]:
 
 def read_draft(path: Optional[Path]) -> dict:
     """Whatever is usable in an existing annotation file, even an unfinished one."""
-    draft = {"characters": 2, "shots": [], "beats": []}
+    draft = {"characters": 2, "shots": [], "not_cuts": [], "beats": []}
     if path is None or not Path(path).is_file():
         return draft
     try:
@@ -35,8 +35,9 @@ def read_draft(path: Optional[Path]) -> dict:
         return draft
     if isinstance(data.get("characters"), int) and 1 <= data["characters"] <= len(_LABELS):
         draft["characters"] = data["characters"]
-    shots = data.get("shots") if isinstance(data.get("shots"), list) else []
-    draft["shots"] = sorted({t for t in map(_number, shots) if t is not None and t > 0})
+    for key in ("shots", "not_cuts"):
+        times = data.get(key) if isinstance(data.get(key), list) else []
+        draft[key] = sorted({t for t in map(_number, times) if t is not None and t > 0})
     for beat in data.get("beats") if isinstance(data.get("beats"), list) else []:
         start = _number(beat.get("start")) if isinstance(beat, dict) else None
         if start is None or start < 0:
@@ -61,7 +62,8 @@ def build_page(
     """Write the page; returns its path and any notes the user should see.
 
     `cast`: the characters a person confirmed in the cast review ({id, desc}), when that has been done.
-    Beats are marked before anyone is told apart, so who moves first can only be chosen once there is a cast.
+    The cuts are confirmed first (the shots they make are what the cast scan looks at); beats are marked after
+    the cast review, so that who moves first is chosen from the characters a person confirmed.
     """
     video = Path(video).resolve()
     info = media.probe(video)

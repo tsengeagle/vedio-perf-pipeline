@@ -66,7 +66,7 @@ table.keys td{padding:2px 12px 2px 0}
     </div>
     <details>
       <summary>操作說明與快速鍵</summary>
-      <p class="hint">流程：先確認右邊的剪接點，再從頭播放影片。看到一個動作或反應的轉折開始時按 <b>B</b>，結束時按 <b>E</b>，接著選誰先動、勾類型、寫一句話。全部標完按「儲存」。時間抓到大約的秒數即可：評分時 beat 起點容許 ±1 秒，剪接點容許 ±0.5 秒。</p>
+      <p class="hint">流程：先確認右邊的剪接點（每個候選都要按「是」或「不是」）並儲存，再去做角色掃描與角色覆核；覆核存檔後回到這一頁標 beat：從頭播放影片，看到一個動作或反應的轉折開始時按 <b>B</b>，結束時按 <b>E</b>，接著選誰先動、勾類型、寫一句話。全部標完按「儲存」。時間抓到大約的秒數即可：評分時 beat 起點容許 ±1 秒，剪接點容許 ±0.5 秒。</p>
       <table class="keys">
         <tr><td><kbd>空白鍵</kbd></td><td>播放／暫停</td><td><kbd>←</kbd> <kbd>→</kbd></td><td>前後 1 格（加 Shift 為 1 秒）</td></tr>
         <tr><td><kbd>B</kbd></td><td>在目前時間開始一個 beat</td><td><kbd>E</kbd></td><td>在目前時間結束選取的 beat</td></tr>
@@ -91,7 +91,7 @@ table.keys td{padding:2px 12px 2px 0}
     <ul id="problems"></ul>
 
     <h2>角色</h2>
-    <p class="hint" id="noCast">還沒有做角色覆核，所以現在不用管誰是誰：只要標 beat 的起訖（和想寫的描述）。角色覆核存檔之後再回到這一頁，這裡會列出確認過的角色，每個 beat 就能選「誰先動」。</p>
+    <p class="hint" id="noCast">還沒有做角色覆核。現在只要確認剪接點並儲存：剪接點決定鏡頭怎麼切，角色掃描是逐鏡頭做的。角色覆核存檔之後再回到這一頁，這裡會列出確認過的角色，再來標 beat、選「誰先動」。</p>
     <ul id="castList" hidden></ul>
     <div class="row" id="charsRow" hidden><span>畫面中需要區分的角色數</span><select id="chars"></select>
       <span class="hint">依出場或由左到右的順序稱為 A、B、C…，全片固定。</span></div>
@@ -101,7 +101,8 @@ table.keys td{padding:2px 12px 2px 0}
     <div id="cuts"></div>
 
     <h2>Beat（<span id="beatCount"></span>）</h2>
-    <p class="hint">一個可見的動作或反應轉折算一個 beat，不要跨越剪接點。點任一列會跳到它的起點。</p>
+    <p class="hint" id="beatsLater" hidden>角色覆核存檔之後才標 beat：「誰先動」要從確認過的角色裡選。現在先確認剪接點並儲存，回總覽做角色掃描與角色覆核。</p>
+    <p class="hint" id="beatsHint">一個可見的動作或反應轉折算一個 beat，不要跨越剪接點。點任一列會跳到它的起點。</p>
     <div id="beats"></div>
 
     <h2>檔案內容預覽</h2>
@@ -144,6 +145,8 @@ let stopAt = null;
 
 function initial() {
   const cuts = DATA.shots.map((t) => ({ t, state: "ok" }));
+  for (const t of DATA.not_cuts || []) cuts.push({ t, state: "no" });
+  // A candidate nobody said yes or no to is asked about: saving it as no cut would quietly drop it.
   for (const t of DATA.detected) {
     if (!cuts.some((c) => Math.abs(c.t - t) < 0.05)) cuts.push({ t, state: "new" });
   }
@@ -175,6 +178,9 @@ function step(frames) { v.pause(); seek(now() + frames / fps); }
 function toggle() { stopAt = null; if (v.paused) v.play(); else v.pause(); }
 function shotOf(t) { return confirmed().filter((c) => c <= t + 1e-6).length + 1; }
 const confirmed = () => state.cuts.filter((c) => c.state === "ok").map((c) => c.t);
+const rejected = () => state.cuts.filter((c) => c.state === "no" && !c.manual).map((c) => c.t);
+// Beats wait for the cast review in the interface, which can tell; a file that already has beats stays editable.
+const beatsOpen = () => !UI || CAST.length > 0 || state.beats.length > 0;
 // Shot 1 starts at 0; every confirmed cut starts the next one.
 function shots() {
   const starts = [0, ...confirmed()];
@@ -194,6 +200,7 @@ function sortBeats() {
   sel = current ? state.beats.indexOf(current) : -1;
 }
 function beatStart() {
+  if (!beatsOpen()) return flash("角色覆核存檔之後才標 beat");
   const beat = { start: now(), end: null, initiator: null, tags: [], note: "" };
   state.beats.push(beat);
   sel = state.beats.length - 1;
@@ -241,8 +248,8 @@ function flash(text) {
 function problems() {
   const out = [];
   const pending = state.cuts.filter((c) => c.state === "new").length;
-  if (pending) out.push(["warn", `還有 ${pending} 個候選剪接點沒有確認`]);
-  if (!state.beats.length) out.push(["err", "至少要有一個 beat"]);
+  if (pending) out.push(["err", `還有 ${pending} 個候選剪接點沒有確認：每個都按「是」或「不是」才能儲存`]);
+  if (!state.beats.length) out.push(["warn", beatsOpen() ? "還沒有 beat（選做）：沒有標的時間由模型自己切" : "beat 在角色覆核之後再標"]);
   else for (const s of shots()) {
     if (!s.beats) out.push(["warn", `鏡頭 ${s.n}（${fmt(s.start)}–${fmt(s.end)} 秒）還沒有 beat；確定沒有動作可以略過`]);
   }
@@ -261,6 +268,7 @@ function toYaml() {
     "video: " + JSON.stringify(DATA.id),
     "characters: " + state.characters,
     "shots: [" + confirmed().map(fmt).join(", ") + "]",
+    ...(rejected().length ? ["not_cuts: [" + rejected().map(fmt).join(", ") + "]"] : []),
     "beats:" + (state.beats.length ? "" : " []"),
   ];
   for (const b of state.beats) {
@@ -442,7 +450,12 @@ function renderOutput() {
   if (!found.length) list.append(el("li", { className: "fine", textContent: "沒有待處理的問題，可以儲存。" }));
   for (const [kind, text] of found) list.append(el("li", { className: kind === "err" ? "err" : "", textContent: text }));
 }
-function render() { renderCuts(); renderBeats(); renderTimeline(); renderOutput(); }
+function render() {
+  const open = beatsOpen();
+  $("beatsLater").hidden = open; $("beatsHint").hidden = !open; $("beats").hidden = !open;
+  $("beatStart").disabled = $("beatEnd").disabled = !open;
+  renderCuts(); renderBeats(); renderTimeline(); renderOutput();
+}
 function tick() {
   const t = now();
   $("sec").textContent = t.toFixed(3);

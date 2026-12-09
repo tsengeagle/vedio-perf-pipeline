@@ -84,9 +84,16 @@ def test_the_annotation_page_saves_through_the_interface(ws, site, tmp_path):
     status, body, _ = call(site + "/save/annotate?id=cuts", text, {"X-VPP": "1"})
     saved = tmp_path / "golden" / "cuts.yaml"
     assert status == 200 and json.loads(body)["saved"] == str(saved)
-    assert ws.status(ws.entry("cuts"))["annotation"] == {"beats": 1, "shots": 3}
+    assert ws.status(ws.entry("cuts"))["annotation"] == {"beats": 1, "shots": 3, "cuts": [2.0, 4.0], "pending": 0}
+    # A detected candidate nobody said yes or no to is pending; one said no to is kept as not a cut.
+    assert len(ws.entry("cuts")["cuts"]) == 2
+    saved.write_text("video: cuts\nshots: [2.0]\n", encoding="utf-8")
+    assert ws.status(ws.entry("cuts"))["annotation"]["pending"] == 1
+    saved.write_text("video: cuts\nshots: [2.0]\nnot_cuts: [4.0]\n", encoding="utf-8")
+    assert ws.status(ws.entry("cuts"))["annotation"]["pending"] == 0
+    saved.write_text(text, encoding="utf-8")
     # Something that cannot be read back is refused and the file is left as it was.
-    status, body, _ = call(site + "/save/annotate?id=cuts", "video: cuts\nbeats: []\n", {"X-VPP": "1"})
+    status, body, _ = call(site + "/save/annotate?id=cuts", "video: cuts\nshots: [4, 2]\n", {"X-VPP": "1"})
     assert status == 400 and "error" in json.loads(body)
     assert yaml.safe_load(saved.read_text(encoding="utf-8"))["beats"][0]["note"] == "A 舉手"
 
@@ -270,6 +277,11 @@ def test_descriptions_are_reviewed_without_an_annotation(ws, tmp_path):
     ws.run("cuts", False)
     assert "--cuts-from" not in started[0] and started[1][-4:] == [
         "--cuts-from", str(tmp_path / "golden" / "cuts.yaml"), "--beats-from", str(tmp_path / "golden" / "cuts.yaml")]
+    # Only the cuts confirmed, before the cast review: the model still cuts the beats.
+    (tmp_path / "golden" / "cuts.yaml").write_text("video: cuts\nshots: [2.0, 4.0]\n", encoding="utf-8")
+    ws.run("cuts", False)
+    assert started[2][-2:] == ["--cuts-from", str(tmp_path / "golden" / "cuts.yaml")] and "--beats-from" not in started[2]
+    assert "--golden" not in ws.score_args(ws.entry("cuts"))
 
 
 def test_settings_are_changed_in_the_config_file_and_its_comments_stay(ws, tmp_path):

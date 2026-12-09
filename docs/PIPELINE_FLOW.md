@@ -26,24 +26,26 @@ flowchart TD
     V([影片檔])
 
     S1["1 剪接偵測<br/>(同時量鏡頭運動)"]
-    S2["2 標註（選做）<br/>vpp annotate"]
+    S2{{"2 確認剪接點（人，選做）<br/>vpp annotate"}}
     S3["3 角色掃描<br/>vpp run 第一次"]
     S4{{"4 角色覆核（人）<br/>cast_review.json"}}
-    S5["5 觀察<br/>vpp run 第二次"]
+    B5{{"5 標註 beat（人，選做）<br/>vpp annotate"}}
+    S5["6 觀察<br/>vpp run 第二次"]
     OBS[("observation.json<br/>+ keyframes/")]
-    S6{{"6 描述覆核（人）<br/>golden/reviews/*.yaml"}}
-    S7["7 評分（選做）<br/>vpp eval score"]
-    S8["8 生成卡、短文、一致性審查<br/>vpp text"]
+    S6{{"7 描述覆核（人）<br/>golden/reviews/*.yaml"}}
+    S7["8 評分（選做）<br/>vpp eval score"]
+    S8["9 生成卡、短文、一致性審查<br/>vpp text"]
     G["Gate G1–G7<br/>vpp gates"]
-    S9["9 ComfyUI 生成（選做）<br/>vpp generate"]
-    S10["10 報告（只讀）"]
+    S9["10 ComfyUI 生成（選做）<br/>vpp generate"]
+    S10["11 報告（只讀）"]
 
     V --> S1 --> S3 --> S4 --> S5 --> OBS
-    V --> S2
+    S1 --> S2
     S2 -. "--cuts-from：確認過的剪接點" .-> S3
-    S2 -. "--beats-from：標的 beat" .-> S5
+    S4 -. "誰先動從確認過的角色選" .-> B5
+    B5 -. "--beats-from：標的 beat" .-> S5
     OBS --> S7
-    S2 -. "有標註才算分數" .-> S7
+    B5 -. "有標 beat 才算分數" .-> S7
     S7 -- "產生描述覆核頁" --> S6
     OBS --> S8
     S6 -. "--reviews：依更正改寫描述" .-> S8
@@ -55,33 +57,35 @@ flowchart TD
 
     classDef human fill:#fde68a,stroke:#92400e,color:#1f2937
     classDef optional stroke-dasharray: 5 4
-    class S4,S6 human
-    class S2,S7,S9 optional
+    class S2,S4,B5,S6 human
+    class S2,B5,S7,S9 optional
 ```
 
 | 步驟 | 指令 | 一定要先有 | 有就會用 | 產出 |
 |---|---|---|---|---|
 | 1 剪接偵測 | `vpp run` 的開頭；介面的「加入影片」 | 影片 | `--scene-threshold` | `shots.json`、`camera.json` |
-| 2 標註 | `vpp annotate` | 影片 | 既有的標註檔 | `golden/<影片>.yaml` |
+| 2 確認剪接點 | `vpp annotate`（標註頁的剪接點部分） | 剪接偵測 | 既有的標註檔 | `golden/<影片>.yaml` 的 `shots`（是）與 `not_cuts`（不是）；每個候選都要回答才能存 |
 | 3 角色掃描 | `vpp run`（第一次） | 剪接點 | 標註的剪接點 | `cast.json`、`cast_review.html`；結束碼 3 |
 | 4 角色覆核 | 瀏覽器開覆核頁，存檔 | 角色掃描 | 姿態骨架、服裝欄位 | `cast_review.json` |
-| 5 觀察 | `vpp run`（同一個指令再跑一次） | 角色覆核存檔 | 標註的 beat、音訊、鏡頭與姿態量測 | `observation.json`、`keyframes/`、`report.md`、`health.json` |
-| 6 描述覆核 | `vpp eval score --reviews R` 產生頁面，人逐筆判定 | `observation.json` | 標註 | `golden/reviews/<影片>.yaml` |
-| 7 評分 | `vpp eval score --golden G` | `observation.json`、標註 | 描述覆核的判定 | `metrics.json`、`eval_report.md` |
-| 8 文字階段 | `vpp text <執行目錄> [--reviews R]` | `observation.json` | 描述覆核的更正 | `cards/`、`narrative.md`、`review.json`、`gates.md` |
-| 9 ComfyUI 生成 | `vpp generate <執行目錄>` | 至少一張成功的生成卡、`comfyui.workflow` | 卡片的第一張證據幀 | `generated/` |
-| 10 報告 | 介面的「開啟報告」 | `observation.json` | 其餘產出 | 無（只讀） |
+| 5 標註 beat | `vpp annotate`（同一頁的 beat 部分） | 角色覆核存檔（介面上） | 確認過的角色 | `golden/<影片>.yaml` 的 `beats` |
+| 6 觀察 | `vpp run`（同一個指令再跑一次） | 角色覆核存檔 | 標註的 beat、音訊、鏡頭與姿態量測 | `observation.json`、`keyframes/`、`report.md`、`health.json` |
+| 7 描述覆核 | `vpp eval score --reviews R` 產生頁面，人逐筆判定 | `observation.json` | 標註 | `golden/reviews/<影片>.yaml` |
+| 8 評分 | `vpp eval score --golden G` | `observation.json`、標了 beat 的標註 | 描述覆核的判定 | `metrics.json`、`eval_report.md` |
+| 9 文字階段 | `vpp text <執行目錄> [--reviews R]` | `observation.json` | 描述覆核的更正 | `cards/`、`narrative.md`、`review.json`、`gates.md` |
+| 10 ComfyUI 生成 | `vpp generate <執行目錄>` | 至少一張成功的生成卡、`comfyui.workflow` | 卡片的第一張證據幀 | `generated/` |
+| 11 報告 | 介面的「開啟報告」 | `observation.json` | 其餘產出 | 無（只讀） |
 
 幾個容易誤會的地方：
 
-- **6 與 7 是同一個指令**。`vpp eval score` 不給 `--golden` 時不算分數，只把每一筆描述排進覆核檔並產生覆核頁；所以描述覆核不需要標註。
-- **`cast.review: false` 時沒有第 4 步**，`vpp run` 一次跑完，直接採用模型認的角色。**`cast.scan: false` 時第 3、4 步都沒有**，角色由各區間自己回報。
-- **`vpp run --full` 等於 5 之後接著做 8**，但它不讀描述覆核檔；要讓更正生效得用 `vpp text --reviews`。執行目錄裡已經有 `corrections.json` 時，`--full` 會沿用它。
+- **剪接點要在角色掃描之前定，beat 要在角色覆核之後標。** 剪接點決定鏡頭怎麼切，角色掃描以後的一切都是逐鏡頭的，剪接點一改就另開執行目錄；beat 的「誰先動」要從確認過的角色選。所以同一份標註檔分兩次存：先只有剪接點，覆核後再補 beat。還有偵測到的候選沒回答「是」或「不是」時不能存檔：以前存檔會把它當成「不是剪接點」，整支影片因此變成一個鏡頭、角色掃描整個重做。
+- **7 與 8 是同一個指令**。`vpp eval score` 不給 `--golden` 時不算分數，只把每一筆描述排進覆核檔並產生覆核頁；所以描述覆核不需要標註。
+- **`cast.review: false` 時沒有第 4 步**（第 5 步的 beat 也就沒有確認過的角色可選），`vpp run` 一次跑完，直接採用模型認的角色。**`cast.scan: false` 時第 3、4 步都沒有**，角色由各區間自己回報。
+- **`vpp run --full` 等於 6 之後接著做 9**，但它不讀描述覆核檔；要讓更正生效得用 `vpp text --reviews`。執行目錄裡已經有 `corrections.json` 時，`--full` 會沿用它。
 - 觀察有區間沒成功時，`vpp run --cards`／`--full` 不會往下做文字階段；`vpp text` 則不檢查這一點，有 `observation.json` 就做。
 
 ## 3. `vpp run` 內部
 
-步驟 1、3、4、5 都在這一個指令裡。下圖的每個方塊是一個檢查點檔案，重跑時存在就沿用（條件見第 5 節）。
+步驟 1、3、4、6 都在這一個指令裡。下圖的每個方塊是一個檢查點檔案，重跑時存在就沿用（條件見第 5 節）。
 
 ```mermaid
 flowchart TD
@@ -229,7 +233,7 @@ flowchart LR
 | **B′ 部分區間重新觀察** | 標註的 beat 邊界（`--beats-from`）；上次沒成功的區間 | 只有起訖變動或狀態不是 OK 的區間重問 |
 | **C 只重新合併** | `beats.unit`、`beats.similarity`、`beats.max_seconds`；`merge.md`、`merge_people.md` | 區間不重問。分組變了的組重新改寫。beat 變了，文字階段要重跑 |
 | **D 只重做文字階段** | `cards.llm`（卡、短文；`review.llm` 沒另設時連審查）；`review.llm`、`review.frames`（只有審查）；`modes/*.cards.md`、`cards.md`、`narrative.md`、`review.md`；描述覆核的判定與備註（經 `vpp text --reviews`） | `observation.json` 不變，只有鍵不符的卡、短文或審查重做 |
-| **不影響任何結果** | `llm.api_key`、`llm.timeout`、`llm.max_retries`；`comfyui.*`（只影響第 9 步） | 全部沿用 |
+| **不影響任何結果** | `llm.api_key`、`llm.timeout`、`llm.max_retries`；`comfyui.*`（只影響第 10 步） | 全部沿用 |
 
 B、C 兩層發生後，`observation.json` 的內容變了，舊的短文與審查會被 Gate 判為過期，內容不符的卡會被判為與觀察不一致；重跑 `vpp text` 即可。
 
