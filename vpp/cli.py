@@ -13,7 +13,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import audio, cards, cast, gates, golden, humanreview, llm, media, pipeline, scoring, store, textstages
+from . import audio, cards, cast, gates, golden, history, humanreview, llm, media, pipeline, scoring, store, textstages
 from .config import load_config
 from .parsing import ParseError, extract_json
 from .annotate import build_page
@@ -230,8 +230,12 @@ def eval_score(golden_path: str | None, pred_path: str, out_dir: str, reviews_pa
     if ann is None:
         print("no annotation: only the descriptions are put up for review; cuts and beats are not scored")
     out = Path(out_dir)
-    metrics = _score_one(ann, Path(pred_path), out, Path(reviews_path) if reviews_path else None,
-                         Path(video) if video else None)
+    run_dir = Path(pred_path).parent
+    with history.entry(history.root_of(run_dir), "score", run=run_dir.resolve().name) as log:
+        metrics = _score_one(ann, Path(pred_path), out, Path(reviews_path) if reviews_path else None,
+                             Path(video) if video else None)
+        log.result.update(annotated=ann is not None, reviewed=metrics.get("description_reviewed"),
+                          pending=metrics.get("description_pending"))
     for metric in scoring.DIRECTION:
         value = metrics.get(metric)
         print(f"{metric}: {'n/a' if value is None else format(value, '.3f')}")
@@ -313,7 +317,19 @@ def _gates(run_dir: Path) -> dict:
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
 
+def _text_log(run_dir: Path, what: str):
+    """The history entry of a text stage; `what`: which of them, or \"all\"."""
+    return history.entry(history.root_of(run_dir), "text", run=Path(run_dir).resolve().name, what=what)
+
+
 def _run_one(video: Path, cfg, out, args) -> int:
+    root = Path(out) if out else Path(video).resolve().parent / f"{Path(video).stem}_output"
+    with history.entry(root, "scan") as log:   # the cast scan first; the run says when it goes on to observe
+        code = _observe_one(video, cfg, out, args, log)
+    return code if code is not None else _after_observing(log.run_dir, log.health, cfg, args)
+
+
+def _observe_one(video: Path, cfg, out, args, log) -> int | None:
     try:
         if getattr(args, "scene_threshold", None):
             # This video's own threshold: what suits one film cuts another to pieces.
@@ -327,20 +343,30 @@ def _run_one(video: Path, cfg, out, args) -> int:
         if getattr(args, "beats_from", None):
             marked = [(b.start, b.end) for b in golden.load_annotation(Path(args.beats_from)).beats]
             print(f"beats: {len(marked)} marked in {args.beats_from}")
-        run_dir, health = pipeline.run(video, cfg, out, cuts=cuts, beats=marked)
+        run_dir, health = pipeline.run(video, cfg, out, cuts=cuts, beats=marked, stage=log.step)
     except cast.ReviewPending as pending:
+        log.result.update(outcome="review", run=pending.target.parent.name)
         print(f"[paused] the cast scan is done and needs your review.\n"
               f"  1. open in a browser: {pending.page}\n"
               f"  2. check each shot and save as: {pending.target}\n"
               f"  3. run the same command again")
         return 3
+    log.result.update(outcome="ok" if health["complete"] else "incomplete", run=run_dir.name, beats=health["beats"],
+                      segments=health["segments_by_status"])
+    log.run_dir, log.health = run_dir, health
+    return None
+
+
+def _after_observing(run_dir: Path, health: dict, cfg, args) -> int:
     # 0: everything asked for succeeded; 2: finished with gaps (see report and gates), rerun to retry.
     ok = health["complete"]
     if ok and (args.cards or args.full):
-        ok = cards.generate(run_dir, cfg)["complete"]
-    if health["complete"] and args.full:
-        ok = textstages.narrative(run_dir, cfg)["status"] == "OK" and ok
-        ok = textstages.review(run_dir, cfg)["status"] == "OK" and ok
+        with _text_log(run_dir, "all" if args.full else "cards") as log:
+            ok = cards.generate(run_dir, cfg)["complete"]
+            if args.full:
+                ok = textstages.narrative(run_dir, cfg)["status"] == "OK" and ok
+                ok = textstages.review(run_dir, cfg)["status"] == "OK" and ok
+            log.result["outcome"] = "ok" if ok else "incomplete"
     result = _gates(run_dir)
     if args.clean:
         print(f"freed {pipeline.clean(run_dir) / 1e6:.1f} MB of intermediate files")
@@ -447,33 +473,43 @@ def main(argv: list[str] | None = None) -> int:
             print(f"freed {freed / 1e6:.1f} MB in {args.run_dir}")
             return 0
         if args.cmd == "generate":
-            try:
-                made = comfy.generate(Path(args.run_dir), load_config(args.config).comfyui)
-            except comfy.ComfyError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 1
+            run_dir = Path(args.run_dir)
+            with history.entry(history.root_of(run_dir), "generate", run=run_dir.resolve().name) as log:
+                try:
+                    made = comfy.generate(run_dir, load_config(args.config).comfyui)
+                except comfy.ComfyError as exc:
+                    log.result.update(outcome="error", detail=str(exc)[:300])
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+                log.result.update(outcome="incomplete" if made["failed"] else "ok", made=made["made"], cards=made["cards"])
             print(f"ComfyUI: {made['made']} of {made['cards']} cards made ({Path(args.run_dir) / comfy.FOLDER})")
             return 0 if not made["failed"] else 2
         if args.cmd == "text":
             # The stages that only read the observation, one after the other; each keeps what it finished.
             run_dir, cfg = Path(args.run_dir), load_config(args.config)
-            if args.reviews:
-                corrections.update(run_dir, Path(args.reviews), cfg)
-            cards.generate(run_dir, cfg)
-            textstages.narrative(run_dir, cfg)
-            textstages.review(run_dir, cfg)
-            return 0 if _gates(run_dir)["dod"] else 2
+            with _text_log(run_dir, "all") as log:
+                if args.reviews:
+                    fixed = corrections.update(run_dir, Path(args.reviews), cfg)
+                    log.result["corrected"] = sum(r["status"] == llm.OK for r in fixed["beats"])
+                cards.generate(run_dir, cfg)
+                textstages.narrative(run_dir, cfg)
+                textstages.review(run_dir, cfg)
+                dod = _gates(run_dir)["dod"]
+                log.result.update(outcome="ok" if dod else "incomplete", dod=dod)
+            return 0 if dod else 2
         if args.cmd in ("cards", "narrative", "review", "gates"):
             run_dir = Path(args.run_dir)
             if args.cmd == "gates":
                 return 0 if _gates(run_dir)["dod"] else 2
             cfg = load_config(args.config)
-            if args.cmd == "cards":
-                ok = cards.generate(run_dir, cfg)["complete"]
-            elif args.cmd == "narrative":
-                ok = textstages.narrative(run_dir, cfg)["status"] == "OK"
-            else:
-                ok = textstages.review(run_dir, cfg)["status"] == "OK"
+            with _text_log(run_dir, args.cmd) as log:
+                if args.cmd == "cards":
+                    ok = cards.generate(run_dir, cfg)["complete"]
+                elif args.cmd == "narrative":
+                    ok = textstages.narrative(run_dir, cfg)["status"] == "OK"
+                else:
+                    ok = textstages.review(run_dir, cfg)["status"] == "OK"
+                log.result["outcome"] = "ok" if ok else "incomplete"
             _gates(run_dir)
             return 0 if ok else 2
         if args.cmd == "probe":

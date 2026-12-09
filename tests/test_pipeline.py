@@ -247,7 +247,7 @@ def test_cli_run_and_score_end_to_end(clip, server, tmp_path, capsys):
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(json.dumps(make_cfg(server).model_dump()), encoding="utf-8")  # JSON is valid YAML
     assert main(["run", str(clip), "--config", str(cfg_path), "--out", str(tmp_path / "o")]) == 0
-    run_dir = next((tmp_path / "o").iterdir())
+    run_dir = next((tmp_path / "o").glob("run-*"))
     gold = tmp_path / "gold.yaml"
     gold.write_text("video: x\nbeats:\n  - {start: 0.3, end: 2, initiator: A}\n  - {start: 3.5, end: 5, initiator: A}\n", encoding="utf-8")
     assert main(["eval", "score", "--golden", str(gold), "--pred", str(run_dir / "observation.json"), "--out", str(tmp_path / "e")]) == 0
@@ -292,7 +292,7 @@ def test_one_frame_beat_does_not_run_past_the_end_of_its_segment():
 def test_a_run_made_before_segments_got_their_name_is_resumed_without_asking_again(clip, server, tmp_path):
     cfg = make_cfg(server)
     go(clip, cfg, tmp_path / "o")
-    run_dir = next((tmp_path / "o").iterdir())
+    run_dir = next((tmp_path / "o").glob("run-*"))
     asked = len(server.requests)
     (run_dir / "segments").rename(run_dir / "windows")
     for path in (run_dir / "windows").glob("s*.json"):
@@ -300,7 +300,7 @@ def test_a_run_made_before_segments_got_their_name_is_resumed_without_asking_aga
     for path in list((run_dir / "frames").glob("s*")):
         path.rename(path.with_name("w" + path.name[1:]))
     go(clip, cfg, tmp_path / "o")
-    assert len(server.requests) == asked and [p.name for p in (tmp_path / "o").iterdir()] == [run_dir.name]
+    assert len(server.requests) == asked and [p.name for p in (tmp_path / "o").glob("run-*")] == [run_dir.name]
     assert (run_dir / "segments" / "s0001.json").is_file() and not (run_dir / "windows").exists()
     assert not list((run_dir / "frames").glob("w*"))
 
