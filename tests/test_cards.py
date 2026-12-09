@@ -141,7 +141,7 @@ def test_cli_run_with_cards_and_cards_command(clip, server, tmp_path):  # noqa: 
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(json.dumps(make_cfg(server).model_dump()), encoding="utf-8")
     assert main(["run", str(clip), "--config", str(cfg_path), "--out", str(tmp_path / "o"), "--cards"]) == 0
-    run_dir = next((tmp_path / "o").iterdir())
+    run_dir = next((tmp_path / "o").glob("run-*"))
     assert (run_dir / "cards" / "card_001.prompt.txt").is_file()
     calls = len(server.requests)
     assert main(["cards", str(run_dir), "--config", str(cfg_path)]) == 0

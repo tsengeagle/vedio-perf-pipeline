@@ -250,7 +250,7 @@ def test_cli_full_run_exits_zero_only_when_dod_is_met(clip, server, tmp_path, ca
     assert kinds(server) == ["observe", "observe", "cards", "cards", "narrative", "review"]
     printed = capsys.readouterr().out
     assert "[PASS] G4 Spatial Consistency" in printed and "DoD: met" in printed
-    run_dir = next((tmp_path / "o").iterdir())
+    run_dir = next((tmp_path / "o").glob("run-*"))
     assert main(["gates", str(run_dir)]) == 0
     (run_dir / "narrative.md").unlink()
     assert main(["gates", str(run_dir)]) == 2
@@ -265,7 +265,7 @@ def test_cli_plain_run_writes_gates_but_does_not_require_the_dod(clip, server, t
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(json.dumps(make_cfg(server).model_dump()), encoding="utf-8")
     assert main(["run", str(clip), "--config", str(cfg_path), "--out", str(tmp_path / "o")]) == 0
-    run_dir = next((tmp_path / "o").iterdir())
+    run_dir = next((tmp_path / "o").glob("run-*"))
     assert "DoD：未達成" in (run_dir / "gates.md").read_text(encoding="utf-8")
     assert main(["review", str(run_dir), "--config", str(cfg_path)]) == 0
     assert load(run_dir, "gates.json")["gates"][3]["status"] == "PASS"

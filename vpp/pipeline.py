@@ -394,12 +394,15 @@ def run(
     backoff: float = 2.0,
     cuts: Optional[list[float]] = None,
     beats: Optional[list[tuple[float, float]]] = None,
+    stage: Callable[[str], None] = lambda name: None,
 ) -> tuple[Path, dict]:
     """Run (or resume) the observation pipeline. Returns the run directory and health metrics.
 
     `cuts`: the cuts a person confirmed (an annotation's). Without them the detection's are used as they are.
     `beats`: the beats a person marked, as (start, end). The observation is cut at their edges and its records
     are merged into exactly these beats, across cuts where the person said so; elsewhere the model's own apply.
+    `stage`: told "scan" once the run directory is there, and "observe" when the run has the cast it needs
+    and goes on to the segments.
     """
     started = time.monotonic()
     video = Path(video).resolve()
@@ -425,6 +428,7 @@ def run(
     run_dir = store.open_run(out_root, fp, {"video": video.name, "video_sha256": video_sha})
     _adopt_former_names(run_dir)
     store.remember_video(video)
+    stage("scan")   # the run directory is there: the cast first
     log(f"[init] {video.name} {info.duration:.2f}s -> {run_dir}")
 
     stats = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
@@ -544,6 +548,7 @@ def run(
         shot = shot_at(start)
         return shot["present"] if shot else None
 
+    stage("observe")
     for segment in segments:
         iv = segment.interval
         cache = run_dir / "segments" / f"s{segment.n:04d}.json"

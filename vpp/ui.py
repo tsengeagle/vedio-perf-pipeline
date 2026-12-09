@@ -24,7 +24,7 @@ from urllib.request import url2pathname
 
 import yaml
 
-from . import cast, castpage, comfy, configedit, corrections, golden, humanreview, media, reader, store, textstages
+from . import cast, castpage, comfy, configedit, corrections, golden, history, humanreview, media, reader, store, textstages
 from .annotate import build_page
 from .config import load_config
 
@@ -209,6 +209,7 @@ class Workspace:
         with self.lock:
             entry["threshold"], entry["cuts"] = value, cuts
             self._write()
+        history.note(self.out_root(entry), "detect", threshold=value, cuts=len(cuts))
         return entry
 
     # ---- where things are ----
@@ -297,6 +298,7 @@ class Workspace:
             worked += [_mtime(p) for p in run.iterdir()]
         out["times"] = {**out["times"], "annotation": worked[0] or None, "score": worked[1] or None}
         out["worked"] = max(worked) or None  # when it was last worked on, for the order of the list
+        out["history"] = history.read(self.out_root(entry))   # each step's earlier runs, for the person to read
         metrics = _read(self.eval_dir(entry) / "metrics.json")
         # Of an earlier observation, the numbers say nothing about this one.
         if metrics and run is not None and not _scored(metrics, self.eval_dir(entry) / "metrics.json", run):
@@ -432,7 +434,9 @@ class Workspace:
         elif kind == "review":
             # Scored again on every visit, so the page always shows the descriptions of the latest run.
             from .cli import main
-            if main(self.score_args(entry)) != 0:
+            with history.paused():   # part of opening the page, not a scoring somebody asked for
+                code = main(self.score_args(entry))
+            if code != 0:
                 raise UiError("評分失敗")
             target = self.eval_dir(entry) / "review.html"
         else:
@@ -473,7 +477,10 @@ class Workspace:
         store.write_text(target, text)
         if kind == "review":  # the verdicts change the description metrics
             from .cli import main
-            main(self.score_args(entry))
+            with history.paused():   # part of saving the review, not a scoring somebody asked for
+                main(self.score_args(entry))
+        run = self.run_dir(entry)
+        history.note(self.out_root(entry), kind, **({"run": run.name} if run and kind != "annotate" else {}))
         return str(target)
 
     def browse(self, folder: str) -> dict:

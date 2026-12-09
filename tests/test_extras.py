@@ -113,7 +113,7 @@ def test_cli_folder_run_handles_each_video_independently(beep_clip, server, tmp_
     assert "[done] a.MP4" in captured.out and "[done] b.mp4" in captured.out and "[error] broken.mp4" in captured.out
     assert "error: broken.mp4" in captured.err and "notes.txt" not in captured.out
     assert sorted(p.name for p in out.iterdir()) == ["a", "b"]
-    run_dir = next((out / "a").iterdir())
+    run_dir = next((out / "a").glob("run-*"))
     assert (run_dir / "report.md").is_file() and not (run_dir / "frames").exists()
 
     (folder / "broken.mp4").unlink()

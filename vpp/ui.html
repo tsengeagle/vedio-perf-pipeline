@@ -29,6 +29,11 @@ code{font:13px ui-monospace,monospace;color:#c8d0dc;word-break:break-all}
 .steps .act{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 .steps input{width:70px}
 .done{color:#40d080} .todo{color:#a0a6b0}
+.steps details.hist{grid-column:1/-1;margin:-4px 0 4px 26px;font-size:13px;color:#a0a6b0}
+.steps details.hist summary{cursor:pointer;width:max-content}
+.steps details.hist table{border-collapse:collapse;margin:4px 0 2px}
+.steps details.hist table.h td{padding:1px 14px 1px 0;vertical-align:top;white-space:nowrap;border-bottom:none}
+.steps details.hist table.h td:last-child{white-space:normal}
 pre{background:#0e1012;border:1px solid #3a3f47;border-radius:6px;padding:8px 10px;font:13px/1.45 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;margin:6px 0}
 #add input{flex:1;min-width:280px}
 #browser{border:1px solid #3a3f47;border-radius:6px;padding:8px;margin:6px 0;max-height:280px;overflow:auto;background:#1c1f24}
@@ -133,6 +138,37 @@ function step(n, name, state, at, status, ...actions) {
   return [el("div", { className: "name " + state, title }, el("i", { textContent: sign }), el("b", { textContent: n }), name),
     el("div", null, status, state === "done" && at ? el("span", { className: "at", textContent: when(at) }) : null),
     el("div", { className: "act" }, ...actions)];
+}
+// Earlier runs of one step of one video, newest first; folded away until asked for.
+const openHist = new Set();   // which are unfolded: the page is drawn again every few seconds
+const OUTCOME = { ok: "完成", incomplete: "做完但有缺口", review: "停在角色覆核，等你確認", error: "錯誤",
+  interrupted: "中斷，沒有跑完", stopped: "中斷，沒有跑完", running: "執行中…" };
+const WHAT = { all: "生成卡、短文、審查", cards: "只有生成卡", narrative: "只有短文", review: "只有一致性審查" };
+function histLine(h) {
+  const said = [OUTCOME[h.outcome] || h.outcome];
+  if (h.what) said.push(WHAT[h.what] || h.what);
+  if (h.cuts !== undefined) said.push(`${h.cuts} 個剪接點（門檻 ${h.threshold}）`);
+  if (h.beats !== undefined) said.push(`${h.beats} 個 beat`);
+  if (h.segments) said.push("區間 " + Object.entries(h.segments).map(([k, n]) => k + " " + n).join("、"));
+  if (h.corrected !== undefined) said.push(`${h.corrected} 筆描述依更正改寫`);
+  if (h.dod !== undefined) said.push(h.dod ? "檢查 G1–G7 全部通過" : "檢查有項目沒通過");
+  if (h.made !== undefined) said.push(`產出 ${h.made}／${h.cards} 張卡`);
+  if (h.reviewed !== undefined && h.reviewed !== null) said.push(`已覆核 ${h.reviewed} 筆，待覆核 ${h.pending} 筆`);
+  if (h.annotated === false) said.push("沒有標註，只排進描述覆核");
+  if (h.detail) said.push(h.detail);
+  const cls = h.outcome === "error" || h.outcome === "interrupted" || h.outcome === "stopped" ? "err" : "";
+  return el("tr", null, el("td", { textContent: when(h.started) }),
+    el("td", { textContent: h.seconds >= 1 ? secs(h.seconds) : "" }),
+    el("td", { textContent: h.run || "" }), el("td", { className: cls, textContent: said.join("；") }));
+}
+function hist(v, key) {
+  const runs = (v.history || {})[key] || [];
+  if (!runs.length) return null;
+  const id = v.id + ":" + key;
+  return el("details", { className: "hist", open: openHist.has(id),
+      ontoggle: (e) => { e.target.open ? openHist.add(id) : openHist.delete(id); } },
+    el("summary", { textContent: `歷史：${runs.length} 次，最近一次 ${when(runs[0].started)}` }),
+    el("table", { className: "h" }, ...runs.map(histLine)));
 }
 function link(text, href, enabled, next) {
   return el("a", { className: "btn" + (enabled ? "" : " off") + (next ? " next" : ""), href: enabled ? href : "#", textContent: text });
@@ -243,21 +279,30 @@ function card(v, state) {
     el("div", { className: "steps" },
       ...step("1", "剪接偵測", v.cuts !== null ? "done" : "todo", 0, cuts, threshold,
         el("button", { textContent: "重新偵測", disabled: !idle, onclick: () => slow("偵測剪接點", "/api/detect", { id: v.id, threshold: threshold.value }) })),
+      hist(v, "detect"),
       ...step("2", "標註（選做）", annotated ? "done" : "", t.annotation, ann, link(v.annotation ? "修改標註" : "開始標註", "/page/annotate?id=" + id, true, false)),
+      hist(v, "annotate"),
       ...step("3", "角色掃描", st(scanned, "run"), t.scan, firstText, firstBtn),
+      hist(v, "scan"),
       ...step("4", "角色覆核", st(stage === "reviewed" || (stage === "done" && run.cast_saved), "cast"), t.cast, castText,
         link(run && run.cast_saved && stage !== "review" ? "修改角色覆核" : "開啟角色覆核頁", "/page/cast?id=" + id, !!(run && run.cast_page), next === "cast")),
+      hist(v, "cast"),
       ...step("5", "觀察", st(stage === "done", "rerun"), t.run, againText, againBtn),
+      hist(v, "observe"),
       ...step("6", "描述覆核", st(reviewed, "review"), 0, reviewText, link("開啟描述覆核頁", "/page/review?id=" + id, canReview, next === "review")),
+      hist(v, "review"),
       ...step("7", "評分（選做）", annotated && s && s.annotated ? "done" : "", t.score, scoreText,
         el("button", { textContent: s && s.annotated ? "重新評分" : "評分", disabled: !idle || !canScore, onclick: () => post("/api/score", { id: v.id }) })),
+      hist(v, "score"),
       ...step("8", "生成卡與短文", st(texted, "text"), t.text, textText,
         el("button", { textContent: tx && tx.narrative ? "重新產生" : "產生生成卡與短文", className: next === "text" ? "next" : "",
           disabled: !idle || stage !== "done", onclick: () => post("/api/text", { id: v.id }) })),
+      hist(v, "text"),
       ...step("9", "ComfyUI 生成", gen && gen.made && !gen.stale ? "done" : "", t.generated, genText,
         el("button", { textContent: gen ? "重新生成" : "交給 ComfyUI 生成", disabled: !idle || !(tx && tx.cards) || !state.config.comfyui,
           onclick: () => post("/api/generate", { id: v.id }) }),
         link("看生成結果", "/page/report?id=" + id + "&doc=generated", !!gen, false)),
+      hist(v, "generate"),
       ...step("10", "報告", "", 0, el("span", { className: "hint", textContent: run ? run.dir : "" }),
         link("開啟報告", "/page/report?id=" + id, !!(run && stage === "done"), false),
         el("button", { textContent: "從清單移除", disabled: !idle, onclick: () => { if (confirm(`把 ${v.id} 從清單移除？影片與結果的檔案都不會刪；之後要再列出來，用「加入影片」加回來。`)) post("/api/remove", { id: v.id }); } }))));
