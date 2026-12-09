@@ -17,7 +17,7 @@ from . import audio, cards, cast, gates, golden, humanreview, llm, media, pipeli
 from .config import load_config
 from .parsing import ParseError, extract_json
 from .annotate import build_page
-from . import comfy, corrections, reviewpage
+from . import comfy, comic, corrections, reviewpage
 from .sheet import build_sheet
 
 
@@ -412,6 +412,18 @@ def _parser() -> argparse.ArgumentParser:
     ec = e.add_parser("compare")
     ec.add_argument("before")
     ec.add_argument("after")
+    x = sub.add_parser("experiment", help="read-only experiments beside the pipeline").add_subparsers(dest="sub", required=True)
+    xc = x.add_parser("comic", help="can comic pages be read? panels, cast, pose and beats for a person to judge "
+                      "(docs/experiments/COMIC_FEASIBILITY.md)")
+    xc.add_argument("images", nargs="+", help="comic pages, in reading order")
+    xc.add_argument("--config", default="config.yaml")
+    xc.add_argument("--direction", required=True, choices=sorted(comic.DIRECTIONS),
+                    help="reading direction: rtl (manga) or ltr")
+    xc.add_argument("--out", required=True, help="experiment folder; keep it out of the repository")
+    xc.add_argument("--panels", default="cv", choices=comic.PANEL_SOURCES,
+                    help="which panels the later steps use: cv (gutters), vlm (the model) or whole (one per image)")
+    xc.add_argument("--skip-pose", action="store_true")
+    x.add_parser("comic-score", help="score a comic experiment from its judgments.yaml").add_argument("out")
     return parser
 
 
@@ -502,6 +514,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "golden":
             return golden_check(args.dir)
+        if args.cmd == "experiment":
+            if args.sub == "comic-score":
+                status, text = comic.score(Path(args.out))
+                print(text)
+                return {comic.PASS: 0, comic.FAIL: 1}.get(status, 3)
+            comic.run([Path(i) for i in args.images], load_config(args.config), Path(args.out), args.direction,
+                      args.panels, args.skip_pose)
+            return 0
         if args.sub == "batch":
             return eval_batch(args.dir, args.config, args.out)
         if args.sub == "score":
