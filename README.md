@@ -7,6 +7,7 @@
 - 交接與設計說明：[`docs/HANDOVER.md`](docs/HANDOVER.md)
 - Golden set 與評測：[`golden/README.md`](golden/README.md)
 - 術語表：[`docs/GLOSSARY.md`](docs/GLOSSARY.md)
+- 實驗：漫畫輸入的可行性（`vpp experiment comic`）：[`docs/experiments/COMIC_FEASIBILITY.md`](docs/experiments/COMIC_FEASIBILITY.md)
 - 原始需求：[`dual-mode-prompt.md`](dual-mode-prompt.md)（`規劃.md`、`討論.md` 為早期草稿，僅供追溯）
 
 ## 驗證狀態
