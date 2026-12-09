@@ -8,7 +8,7 @@ from typing import Callable
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from . import llm, media, store
+from . import corrections, llm, media, store
 from .config import PipelineConfig
 from .pipeline import PROMPT_DIR, ask_json
 
@@ -46,7 +46,7 @@ def load_run(run_dir: Path, cfg: PipelineConfig) -> tuple[dict, dict]:
         raise ValueError(f"{run_dir} is not a finished run (run `vpp run` first): {exc}") from exc
     if source["prompt_mode"] != cfg.prompt_mode:
         raise ValueError(f"run was observed in {source['prompt_mode']} but config says {cfg.prompt_mode}")
-    return observation, source
+    return corrections.overlay(Path(run_dir), observation), source
 
 
 def _read(rel: str) -> str:

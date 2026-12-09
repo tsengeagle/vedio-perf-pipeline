@@ -1,5 +1,6 @@
 import json
 import shutil
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -134,3 +135,115 @@ def test_one_job_at_a_time_and_its_output_is_kept(ws):
         threading.Event().wait(0.1)
     state = ws.job.state()
     assert state["code"] == 0 and not state["running"] and any('"duration"' in line for line in state["lines"])
+
+
+def test_videos_worked_on_before_are_found(ws, tmp_path):
+    from vpp import store
+    elsewhere = tmp_path / "library" / "films"
+    elsewhere.mkdir(parents=True)
+    source = ws.entry("cuts")["path"]
+    for name in ("ran", "annotated", "untouched", "noted"):
+        shutil.copy(source, elsewhere / f"{name}.mp4")
+    run = elsewhere / "ran_output" / "run-abc"
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "golden").mkdir(exist_ok=True)
+    (tmp_path / "golden" / "annotated.yaml").write_text(yaml.safe_dump({**ANNOTATION, "video": "annotated"}), encoding="utf-8")
+    assert ws.discover([]) == 0  # nowhere to look
+    store.remember_video(elsewhere / "noted.mp4")  # what `vpp run` and `vpp annotate` do
+    assert ws.discover([]) == 3  # one noted video leads to the others beside it
+    ids = [v["id"] for v in ws.state()["videos"]]
+    assert sorted(ids) == ["annotated", "cuts", "noted", "ran"] and ids[0] in ("annotated", "ran")  # most recent first
+    assert ws.discover([tmp_path / "library"]) == 0
+    # Taken off the list by the person: stays off until added again.
+    ws.remove("ran")
+    assert ws.discover([tmp_path / "library"]) == 0
+    ws.add(str(elsewhere / "ran.mp4"))
+    ws.remove("noted")
+    (elsewhere / "noted.mp4").unlink()
+    assert ws.discover([tmp_path / "library"]) == 0 and len(ws.state()["videos"]) == 3
+
+
+def test_a_video_whose_file_is_gone_is_still_listed(ws):
+    from pathlib import Path
+    Path(ws.entry("cuts")["path"]).unlink()
+    (video,) = ws.state()["videos"]
+    assert video["missing"] is True
+
+
+def test_a_dropped_connection_is_not_reported_as_an_error(site, capfd):
+    import socket
+    import struct
+    host, port = site.rsplit("/", 1)[1].split(":")
+    for _ in range(3):
+        sock = socket.create_connection((host, int(port)))
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0))
+        sock.close()  # reset, as a browser does with a connection it opened and did not use
+    assert call(site + "/api/state")[0] == 200
+    threading.Event().wait(0.3)
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_scanning_the_cast_again_sets_the_earlier_review_aside(ws, tmp_path, monkeypatch):
+    run = tmp_path / "videos" / "cuts_output" / "run-abc"
+    (run / "cast").mkdir(parents=True)
+    for name in ("manifest.json", "cast.json", "cast/s0001.json", "cast/b0001.json", "observation.json", "cast_review.json"):
+        (run / name).write_text("{}", encoding="utf-8")
+    (run / "cast_review.html").write_text("page", encoding="utf-8")
+    started = []
+    monkeypatch.setattr(ws.job, "start", lambda kind, video, args, cwd: started.append(args[0]))
+    ws.rescan("cuts")
+    assert started == ["run"]
+    left = sorted(p.name for p in run.rglob("*") if p.is_file())
+    assert left == ["cast_review.previous.json", "manifest.json", "observation.json"]
+    # The scan ends with a new page and no review: the earlier observation does not make the run look finished.
+    assert ws.status(ws.entry("cuts"))["run"]["stage"] == "done"  # nothing scanned yet: still the earlier result
+    (run / "cast_review.html").write_text("page", encoding="utf-8")
+    import os
+    os.utime(run / "observation.json", (1, 1))
+    assert ws.status(ws.entry("cuts"))["run"]["stage"] == "review"
+
+
+def test_cards_and_narrative_are_made_from_the_observation_there_is(ws, site, tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(ws.job, "start", lambda kind, video, args, cwd: started.append((kind, args[0], args[1])))
+    with pytest.raises(ui.UiError):
+        ws.text("cuts")  # nothing observed yet
+    assert call(site + "/page/report?id=cuts")[0] == 400
+    run = tmp_path / "videos" / "cuts_output" / "run-abc"
+    run.mkdir(parents=True)
+    for name in ("manifest.json", "observation.json"):
+        (run / name).write_text("{}", encoding="utf-8")
+    (run / "report.md").write_text("# 報告\n\n![k](keyframes/k.png)", encoding="utf-8")
+    ws.text("cuts")
+    assert started == [("text", "text", str(run))]
+    assert ws.status(ws.entry("cuts"))["run"]["text"] == {
+        "cards": 0, "narrative": False, "fresh": False, "dod": None, "corrected": None, "uncorrected": None, "reviewed_since": False}
+    status, body, _ = call(site + "/page/report?id=cuts")
+    assert status == 200 and "/run/cuts/keyframes/k.png" in body.decode("utf-8")
+    (run / "narrative.md").write_text("# 短文", encoding="utf-8")
+    assert ws.status(ws.entry("cuts"))["run"]["text"]["fresh"] is True
+    assert "<h1>短文</h1>" in call(site + "/page/report?id=cuts&doc=narrative")[1].decode("utf-8")
+
+
+def test_descriptions_are_reviewed_without_an_annotation(ws, tmp_path):
+    run = tmp_path / "videos" / "cuts_output" / "run-abc"
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text("{}", encoding="utf-8")
+    beats = [{"start": 0.0, "end": 2.0, "initiator": None, "desc": "A 站著", "keyframes": []},
+             {"start": 2.0, "end": 4.0, "initiator": None, "desc": "A 坐下", "keyframes": []}]
+    (run / "observation.json").write_text(json.dumps({"video": "cuts", "characters": [], "shots": [2.0], "beats": beats}), encoding="utf-8")
+    assert "--golden" not in ws.score_args(ws.entry("cuts"))
+    page = ws.page("review", "cuts")
+    assert "A 坐下" in page and "A 站著" in page
+    status = ws.status(ws.entry("cuts"))
+    assert status["score"]["annotated"] is False and status["score"]["description_pending"] == 2
+    assert status["score"]["beat_precision"] is None
+    # The run is started with the confirmed cuts only when there is an annotation.
+    started = []
+    ws.job.start = lambda kind, video, args, cwd: started.append(args)
+    ws.run("cuts", False)
+    (tmp_path / "golden").mkdir(exist_ok=True)
+    (tmp_path / "golden" / "cuts.yaml").write_text(yaml.safe_dump(ANNOTATION, allow_unicode=True), encoding="utf-8")
+    ws.run("cuts", False)
+    assert "--cuts-from" not in started[0] and started[1][-2:] == ["--cuts-from", str(tmp_path / "golden" / "cuts.yaml")]

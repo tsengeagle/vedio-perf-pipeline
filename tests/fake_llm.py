@@ -43,6 +43,9 @@ def good_card(evidence="F0001", **over):
 def default_behaviour(req):
     if req["kind"] == "probe":
         return reply('{"left": "Red", "right": "blue"}')
+    if req["kind"] == "correct":
+        said = req["user_text"].split("覆核者的更正：")[1].strip()
+        return reply(json.dumps({"desc": f"改寫：{said}"}))
     if req["kind"] == "narrative":
         return reply("A 站在畫面左側，先轉頭看向 B；B 隨後抬眼回望。")
     if req["kind"] == "merge":
@@ -110,7 +113,7 @@ class FakeLLM:
                 texts = [p["text"] for p in parts if p["type"] == "text"]
                 req = {
                     "kind": next((kind for kind, mark in [
-                        ("probe", "vision test"), ("cast", "角色辨識員"), ("locate", "影格標示員"), ("people", "已經確認在場的人"), ("merge", "\"mood\""), ("cards", "character_definition"), ("review", "spatial_issues"),
+                        ("probe", "vision test"), ("correct", "修訂員"), ("cast", "角色辨識員"), ("locate", "影格標示員"), ("people", "已經確認在場的人"), ("merge", "\"mood\""), ("cards", "character_definition"), ("review", "spatial_issues"),
                         ("pass1", "intervals"), ("narrative", "表演短文")] if mark in system), "observe"),
                     "system": system,
                     "user_text": texts[0],

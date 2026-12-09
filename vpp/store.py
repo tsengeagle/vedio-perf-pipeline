@@ -41,3 +41,27 @@ def open_run(out_root: Path, fingerprint: str, meta: dict) -> Path:
     if not manifest.exists():
         write_json(manifest, {"fingerprint": fingerprint, **meta})
     return run
+
+
+def _history() -> Path:
+    return Path(os.environ.get("VPP_HOME") or Path.home() / ".vpp") / "videos.json"
+
+
+def remembered_videos() -> list[str]:
+    """The videos this user has worked on with this machine, oldest first."""
+    try:
+        data = json.loads(_history().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [p for p in data if isinstance(p, str)] if isinstance(data, list) else []
+
+
+def remember_video(video: Path) -> None:
+    """Note that the video was worked on, so the interface can list it. Never stops the work itself."""
+    try:
+        path = str(Path(video).resolve())
+        known = remembered_videos()
+        if path not in known:
+            write_json(_history(), known + [path])
+    except OSError:
+        pass

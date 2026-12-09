@@ -352,7 +352,7 @@ async function save() {
   if (errors.length) return flash("還不能存：" + errors[0][1]);
   const text = toJson();
   const done = "；重新執行同一個 vpp run 指令，管線會接著往下跑";
-  if (UI) return saveToUi(text, "；回總覽按「接著執行」");
+  if (UI) return saveToUi(text, "；回總覽按「開始觀察」");
   try {
     if (!saveHandle && window.showSaveFilePicker) {
       const kept = await handles("readonly", (store) => store.get(DATA.target));

@@ -39,6 +39,8 @@ code{font:13px ui-monospace,monospace;color:#c8d4e8}
 .item input[type=text]{flex:1;min-width:260px}
 video{max-height:300px;max-width:100%;background:#000;border-radius:6px;display:block;margin:6px 0}
 h2{font-size:17px;margin:24px 0 6px;border-bottom:1px solid #3a3f47;padding-bottom:4px}
+#cast{border:1px solid #3a3f47;border-radius:6px;padding:6px 10px;margin:6px 0;max-height:9.5em;overflow:auto}
+#cast .who{display:flex;gap:8px;margin:2px 0} #cast .who b{min-width:1.4em;color:#ffd479}
 details{margin:6px 0} summary{cursor:pointer;color:#a0c4ff}
 </style>
 <div class="top">
@@ -47,6 +49,7 @@ details{margin:6px 0} summary{cursor:pointer;color:#a0c4ff}
     <button id="next">跳到下一筆未判定</button>
     <span id="progress"></span><span id="status"></span>
   </div>
+  <div id="cast" hidden></div>
   <p class="hint" id="labelNote" hidden style="border:1px solid #c80;padding:.5em .8em;border-radius:6px"></p>
   <p class="hint">存檔位置：<code id="target"></code> <button id="copyPath">複製路徑</button>　<span id="saveHint"></span></p>
   <details>
@@ -250,7 +253,8 @@ function card(i, number) {
   }
   if (DATA.source && e.current && i === sel) head.append(btn("播放這一段 P", "", () => play(i)));
   const pair = el("div", { className: "pair" },
-    el("div", null, el("div", { className: "who", textContent: `你的標註　${fmt(e.gold_start)} 秒起` }), el("div", { className: "text", textContent: e.gold_note || "（沒有寫描述）" })),
+    el("div", null, el("div", { className: "who", textContent: e.matched === false ? "你的標註" : `你的標註　${fmt(e.gold_start)} 秒起` }),
+      el("div", { className: "text", textContent: e.matched === false ? "（這一段沒有對應的標註；對照影片與關鍵幀判定）" : e.gold_note || "（沒有寫描述）" })),
     el("div", null, el("div", { className: "who", textContent: `模型的描述　${fmt(e.pred_start)} 秒起` }), el("div", { className: "text", textContent: e.pred_desc })));
   const item = el("div", { className: "item" + (i === sel ? " sel" : "") + (e.verdict ? " done " + e.verdict : "") }, head, pair);
   item.onclick = (event) => { if (!["BUTTON", "INPUT", "IMG", "VIDEO"].includes(event.target.tagName) && sel !== i) select(i); };
@@ -289,7 +293,7 @@ function card(i, number) {
 function render() {
   if (player) player.remove();
   $("current").replaceChildren();
-  if (!shown.length) $("current").append(el("p", { className: "hint", textContent: "這次的評分沒有配對到任何 beat，沒有需要判定的描述。" }));
+  if (!shown.length) $("current").append(el("p", { className: "hint", textContent: "這次觀察沒有任何 beat，沒有需要判定的描述。" }));
   shown.forEach((i, k) => $("current").append(card(i, "#" + (k + 1))));
   const old = entries.map((e, i) => i).filter((i) => !entries[i].current);
   $("oldTitle").hidden = $("oldHint").hidden = !old.length;
@@ -302,6 +306,14 @@ function render() {
 
 // ---- wiring ----
 $("target").textContent = DATA.target;
+if (DATA.characters && DATA.characters.length) {
+  const sorted = [...DATA.characters].sort((a, b) => (a.id || "~").localeCompare(b.id || "~"));
+  $("cast").hidden = false;
+  $("cast").append(
+    el("div", { className: "hint", textContent: DATA.cast_source === "human" ? "角色（角色覆核定案的）" : "角色（模型認的，沒有經過角色覆核）" }),
+    ...sorted.map((c) => el("div", { className: "who" }, el("b", { textContent: c.id || "？" }),
+      el("span", { textContent: c.desc + (c.id !== c.run_id ? `（角色覆核時的代號是 ${c.run_id}）` : "") }))));
+}
 if (Object.keys(DATA.label_map).length) {
   const names = Object.entries(DATA.label_map).map(([p, g]) => `這次執行的 ${p} 是標註的 ${g || "（沒有對應）"}`).join("，");
   $("labelNote").textContent = "角色代號和標註不同：" + names + "。" + (DATA.labels_rewritten
