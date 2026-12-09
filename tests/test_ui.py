@@ -273,3 +273,24 @@ def test_settings_are_changed_in_the_config_file_and_its_comments_stay(ws, tmp_p
     with pytest.raises(ui.UiError, match="有工作在執行"):
         ws.configure({"sampling.fine_fps": 2})
     assert configedit.set_value("a:\n  b: 'x' # c\nd:\n  b: 1\n", "d", "b", 2) == "a:\n  b: 'x' # c\nd:\n  b: 2\n"
+
+
+def test_cards_are_handed_to_comfyui_and_what_was_made_is_shown(ws, tmp_path):
+    with pytest.raises(ui.UiError, match="還沒有生成卡"):
+        ws.generate("cuts")
+    run = tmp_path / "videos" / "cuts_output" / "run-abc"
+    (run / "cards").mkdir(parents=True)
+    (run / "manifest.json").write_text("{}", encoding="utf-8")
+    (run / "cards" / "card_001.json").write_text("{}", encoding="utf-8")
+    started = []
+    ws.job.start = lambda kind, video, args, cwd: started.append((kind, args[:2]))
+    ws.generate("cuts")
+    assert started == [("generate", ["generate", str(run)])]
+    assert "generated" not in ws.status(ws.entry("cuts"))["run"] and ws.state()["config"]["comfyui"] is None
+    (run / "generated.json").write_text(json.dumps({"cards": [
+        {"card": "card_001", "title": "t", "status": "OK", "detail": "", "files": ["a.mp4"]},
+        {"card": "card_002", "title": "t", "status": "FAILED", "detail": "記憶體不足", "files": []}]}), encoding="utf-8")
+    made = ws.status(ws.entry("cuts"))["run"]["generated"]
+    assert (made["made"], made["cards"], made["failed"], made["stale"]) == (1, 2, "記憶體不足", False)
+    ws.configure({"comfyui.workflow": '"C:/wf/video.json"'})
+    assert ws.state()["config"]["comfyui"] == "C:/wf/video.json"

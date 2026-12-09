@@ -54,3 +54,11 @@ audio:
 # 逐人觀察：角色確認後，每個區間對在場的每個人各問一筆（預設關閉）
 # observe:
 #   per_person: true
+
+# 生成卡做好之後交給 ComfyUI 產圖或產影片（見 README「交給 ComfyUI 生成」）
+# comfyui:
+#   api_base: "http://127.0.0.1:8188"
+#   workflow: "C:/path/to/workflow_api.json"   # 用 Export (API) 匯出，正向提示詞的欄位寫成 {{prompt}}
+#   width: 832
+#   fps: 16
+#   seed: 0

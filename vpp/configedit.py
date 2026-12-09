@@ -29,6 +29,11 @@ FIELDS = [
     {"name": "beats.unit", "kind": "choice", "choices": ["segment", "phase"], "label": "beat 單位",
      "hint": "phase：同一個鏡頭裡描述相近的相鄰區間合併成一個 beat；segment：每個區間一個。只影響沒有標註的影片，重新觀察時生效。"},
     {"name": "pose.enabled", "kind": "bool", "label": "姿態偵測", "hint": "角色掃描時量每個人的關節，交給觀察當依據。" + _AGAIN},
+    {"name": "comfyui.api_base", "kind": "text", "label": "ComfyUI 的位址", "hint": "預設 http://127.0.0.1:8188。"},
+    {"name": "comfyui.workflow", "kind": "text", "label": "ComfyUI 工作流程檔",
+     "hint": "在 ComfyUI 用「Export (API)」匯出的 JSON 檔完整路徑，正向提示詞的欄位要寫成 {{prompt}}。產圖或產影片由這個檔決定。"},
+    {"name": "comfyui.width", "kind": "int", "label": "生成的寬度（像素）", "hint": "高度依生成卡的畫面比例算，兩者都取 16 的倍數。"},
+    {"name": "comfyui.seed", "kind": "int", "label": "生成的種子", "hint": "同一張卡用同一個種子會得到一樣的結果；想換一批就改這個數字。"},
     {"name": "pose.fps", "kind": "number", "label": "姿態偵測取樣（每秒幾格）", "hint": "預設 4。" + _AGAIN},
 ]
 _BY_NAME = {f["name"]: f for f in FIELDS}
@@ -57,6 +62,8 @@ def _coerce(field: dict, value):
         if field["kind"] == "number":
             return float(value)
         value = str(value).strip()
+        if field["name"] == "comfyui.workflow":
+            value = value.strip('"')   # a path copied from the file manager comes with quotes
         if not value or (field["kind"] == "choice" and value not in field["choices"]):
             raise ValueError
         return value

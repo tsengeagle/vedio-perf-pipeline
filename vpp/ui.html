@@ -101,7 +101,7 @@ async function post(path, body) {
 }
 const pct = (x) => (x === null || x === undefined ? "—" : x.toFixed(3));
 const secs = (x) => (x >= 60 ? Math.floor(x / 60) + " 分 " + Math.round(x % 60) + " 秒" : x.toFixed(1) + " 秒");
-const KIND = { run: "角色掃描／觀察", score: "評分", doctor: "檢查環境", text: "生成卡與短文" };
+const KIND = { run: "角色掃描／觀察", score: "評分", doctor: "檢查環境", text: "生成卡與短文", generate: "ComfyUI 生成" };
 // The one command behind steps 3 and 5 is named after the step it is doing for this video.
 function jobName(state) {
   const job = state.job, v = state.videos.find((x) => x.id === job.video);
@@ -215,6 +215,11 @@ function card(v, state) {
   const reviewText = !s || s.description_reviewed === undefined || s.description_reviewed === null ? mark(canReview ? "還沒覆核" : "觀察之後才有", "todo")
     : mark(`描述正確率 ${pct(s.description_correct_rate)}（已覆核 ${s.description_reviewed} 筆，待覆核 ${s.description_pending} 筆）`, s.description_pending ? "" : "done");
 
+  const gen = run && run.generated;
+  const genText = !state.config.comfyui ? mark("選做：先在上面「調整設定」填 ComfyUI 工作流程檔", "todo")
+    : !gen ? mark("選做：把每張生成卡交給 ComfyUI 產圖或產影片", "todo")
+    : mark(`已產出 ${gen.made}／${gen.cards} 張卡` + (gen.failed ? `；失敗的原因：${gen.failed}` : "") + (gen.stale ? "；生成卡在這之後改過，要重新生成才會用上" : ""),
+      gen.failed ? "err" : gen.stale ? "" : "done");
   const tx = run && run.text, texted = !!(tx && tx.fresh && !tx.reviewed_since && stage === "done");
   const fixed = tx && tx.corrected !== null && tx.corrected !== undefined
     ? `；${tx.corrected} 筆描述依你的更正改寫` + (tx.uncorrected ? `，${tx.uncorrected} 筆判定不正確但沒有更正可用` : "") : "";
@@ -241,7 +246,11 @@ function card(v, state) {
       ...step("8", "生成卡與短文", st(texted, "text"), t.text, textText,
         el("button", { textContent: tx && tx.narrative ? "重新產生" : "產生生成卡與短文", className: next === "text" ? "next" : "",
           disabled: !idle || stage !== "done", onclick: () => post("/api/text", { id: v.id }) })),
-      ...step("9", "報告", "", 0, el("span", { className: "hint", textContent: run ? run.dir : "" }),
+      ...step("9", "ComfyUI 生成", gen && gen.made && !gen.stale ? "done" : "", t.generated, genText,
+        el("button", { textContent: gen ? "重新生成" : "交給 ComfyUI 生成", disabled: !idle || !(tx && tx.cards) || !state.config.comfyui,
+          onclick: () => post("/api/generate", { id: v.id }) }),
+        link("看生成結果", "/page/report?id=" + id + "&doc=generated", !!gen, false)),
+      ...step("10", "報告", "", 0, el("span", { className: "hint", textContent: run ? run.dir : "" }),
         link("開啟報告", "/page/report?id=" + id, !!(run && stage === "done"), false),
         el("button", { textContent: "從清單移除", disabled: !idle, onclick: () => { if (confirm(`把 ${v.id} 從清單移除？影片與結果的檔案都不會刪；之後要再列出來，用「加入影片」加回來。`)) post("/api/remove", { id: v.id }); } }))));
   if (differs) box.append(el("p", { className: "warn", textContent:

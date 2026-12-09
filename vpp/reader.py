@@ -67,6 +67,8 @@ def _inline(text: str, files: str, folder: str) -> str:
         path = posixpath.normpath(posixpath.join(folder, match.group(2)))
         if path.startswith(("..", "/")):
             return html.escape(match.group(1))
+        if posixpath.splitext(path)[1].lower() in (".mp4", ".webm", ".mov", ".mkv"):
+            return f'<video controls loop preload="metadata" src="{files}{quote(path)}"></video>'
         return f'<img loading="lazy" alt="{match.group(1)}" src="{files}{quote(path)}">'
 
     parts = re.split(r"(`[^`]+`)", html.escape(text, quote=False))
@@ -141,6 +143,8 @@ def documents(run: Path) -> list[dict]:
     ]
     if (run / "corrections.md").is_file():
         docs.insert(2, {"doc": "corrections", "group": "", "title": "人工更正的描述", "path": run / "corrections.md"})
+    if (run / "generated.md").is_file():
+        docs.append({"doc": "generated", "group": "", "title": "生成結果（ComfyUI）", "path": run / "generated.md"})
     for card in sorted((run / "cards").glob("card_*.md")):
         first = card.read_text(encoding="utf-8").split("\n", 1)[0]
         title = first.split("：", 1)[1].strip() if "：" in first else ""
