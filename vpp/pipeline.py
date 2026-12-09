@@ -497,9 +497,16 @@ def run(
                 boxes = pose.page_boxes(joints, boxes, review)
                 shown = pose.carry_review(review, boxes) if review else None
             page = castpage.build(video, info.duration, run_dir, scanned, shown, boxes, looks)
-            if review is None:
+            # Clothing the model has just described, on top of a review saved before it was asked: what the
+            # observation is told about each person has to be seen by the person first, like the cast itself.
+            unseen = review is not None and bool(looks) and not review.get("looked")
+            if review is None or unseen:
+                if unseen:
+                    store.write_text(run_dir / cast.PENDING_FILE, "服裝欄位是新填的，請在角色覆核頁確認後存檔")
+                    log("[cast] the clothing fields are new and nobody has checked them yet")
                 log(f"[cast] waiting for review: {page}")
                 raise cast.ReviewPending(page, run_dir / cast.REVIEW_FILE)
+            (run_dir / cast.PENDING_FILE).unlink(missing_ok=True)
             scanned = cast.apply_review(scanned, review)
         else:
             look_at(scanned)

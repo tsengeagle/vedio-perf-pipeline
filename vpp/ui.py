@@ -156,7 +156,8 @@ class Workspace:
                     consider(Path(listed.path).parent)
         except ValueError:
             pass
-        for place in [Path.home() / "Videos"] if places is None else places:
+        # Where videos are kept by default: "Videos" on Windows and Linux, "Movies" on a Mac.
+        for place in [Path.home() / "Videos", Path.home() / "Movies"] if places is None else places:
             consider(place)
             try:
                 for child in sorted(Path(place).iterdir()):
@@ -256,7 +257,11 @@ class Workspace:
             state = {"dir": str(run), "name": run.name, "stage": "started", "beats": None, "segments": None,
                      "cast_page": (run / "cast_review.html").is_file(), "cast_saved": reviewed.is_file()}
             page = run / "cast_review.html"
-            if reviewed.is_file():
+            waiting = run / cast.PENDING_FILE
+            if waiting.is_file() and _mtime(reviewed) <= _mtime(waiting):
+                # A review is saved, and the run still waits: something new on the page has to be checked.
+                state["stage"], state["why"] = "review", waiting.read_text(encoding="utf-8").strip()
+            elif reviewed.is_file():
                 # Confirmed after the observation was written: the observation has to follow.
                 state["stage"] = "done" if _mtime(observed) >= _mtime(reviewed) else "reviewed"
             elif state["cast_page"] and _mtime(page) > _mtime(observed):

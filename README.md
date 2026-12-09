@@ -12,9 +12,9 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 單元與整合測試（166 個） | 三個平台的 CI 通過 |
+| 單元與整合測試（266 個） | 三個平台的 CI 通過（Windows、macOS、Linux） |
 | ffmpeg 抽幀、關鍵幀、場景偵測、靜音偵測 | 以真實 ffmpeg 對合成影片測試 |
-| 真實模型的完整流程 | 已在 Windows（RTX 4060 Ti 8 GB、LM Studio、Qwen2.5-VL 7B）跑通一支 35.5 秒短片，G1–G7 全數 PASS |
+| 真實模型的完整流程 | 已在 Windows（RTX 4060 Ti 8 GB、LM Studio、Qwen3-VL 8B）跑通兩支短片與一支長片。**macOS 上還沒有用真實模型跑過** |
 | 輸出內容是否正確 | 未量測；已知有錯誤描述，Gate 抓不到。需要 golden set（標註中） |
 | 結構化輸出的相容性 | LM Studio 可用；Ollama 未驗證 |
 | 長片與 `two_pass`、faster-whisper 轉錄（`vpp/audio.py`） | 未對真實素材執行 |
@@ -32,10 +32,17 @@
 | Linux | 以套件管理器安裝 `ffmpeg` |
 
 ```bash
-pip install -e ".[dev,audio]"
+pip install -e ".[dev,pose,camera]"    # 要語音轉錄再加 audio
 cp config.example.yaml config.yaml     # config.yaml 已列入 .gitignore
 vpp doctor --config config.yaml
 ```
+
+| 選用套件組 | 裝了什麼 | 用在哪裡 |
+|---|---|---|
+| `dev` | pytest、numpy、OpenCV | 跑測試 |
+| `pose` | numpy、onnxruntime | 姿態偵測（另需模型檔） |
+| `camera` | numpy、OpenCV | 鏡頭偵測；沒裝會略過 |
+| `audio` | faster-whisper | 語音轉錄 |
 
 `vpp doctor` 逐項回報 PASS 或 FAIL，全部通過再往下。VLM 後端（Ollama 或 LM Studio）要先在本機啟動並載入模型，做法見「準備後端：啟動與載入模型」。
 
@@ -54,15 +61,54 @@ git clone https://github.com/tsengeagle/video-perf-pipeline.git
 cd video-perf-pipeline
 py -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -e ".[dev,audio]"
+pip install -e ".[dev,pose,camera]"
 Copy-Item config.example.yaml config.yaml
 vpp doctor --config config.yaml
-vpp run C:\path\to\clip.mp4 --config config.yaml --full
+vpp ui --config config.yaml            # 在瀏覽器操作；純指令列見「快速開始」
 ```
 
 - `Activate.ps1` 被執行原則擋下時，先執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
 - 音訊轉錄預設用 CPU（`audio.device: cpu`），不需要另外安裝 CUDA 函式庫。
 - 改用 LM Studio 時，略過 Ollama 那兩行，照下一節準備後端。
+
+### macOS（zsh）逐步
+
+**還沒有在 Mac 上實際跑過完整流程**：CI 在 macOS 上通過全部測試（用假的模型伺服器），真實模型的執行只在 Windows 做過。下面的步驟照 Windows 的做法對應寫成，第一次在 Mac 上做時，卡住的地方請記回 `docs/HANDOVER.md`。
+
+```bash
+brew install python@3.12 ffmpeg
+brew install --cask lm-studio          # 或從 lmstudio.ai 下載；開啟一次，讓它安裝 lms 指令
+
+git clone https://github.com/tsengeagle/video-perf-pipeline.git
+cd video-perf-pipeline
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev,pose,camera]"    # 要語音轉錄再加 audio
+cp config.example.yaml config.yaml
+vpp doctor --config config.yaml
+vpp ui --config config.yaml            # 在瀏覽器操作；純指令列見「快速開始」
+```
+
+- 之後每次開新的終端機，先進到 repo 目錄並執行 `source .venv/bin/activate`。
+- 模型：在 LM Studio 下載和 `config.yaml` 的 `llm.model` 對應的視覺模型，照下一節的 `lms` 指令載入（指令在兩個平台相同）。Apple Silicon 的記憶體是 CPU 與 GPU 共用的，模型佔多少看「活動監視器」的記憶體壓力；16 GB 的機器建議從 8B 以下的模型開始。
+- 姿態模型（選用）要另外下載，見「姿態偵測」一節的指令。
+- 影片預設在 `~/Movies` 找（Windows 是 `~/Videos`）；放在別處就用介面的「加入影片」填完整路徑。
+- 設定檔與提示詞兩個平台通用。路徑在 `config.yaml` 裡寫成 `~/...` 或正斜線即可。
+
+### 換一台機器接著做
+
+repo 裡沒有、要自己帶過去或重新準備的東西：
+
+| 東西 | 在哪裡 | 怎麼處理 |
+|---|---|---|
+| `config.yaml` | repo 根目錄，不進版控 | 複製過去，或從 `config.example.yaml` 重寫。`llm.model` 要改成新機器上載入的模型名稱 |
+| 影片 | 你自己放的位置 | 複製過去。檔案內容相同，執行指紋就相同 |
+| 執行目錄 `<影片檔名>_output/` | 影片旁邊 | 想沿用已經做過的角色掃描、角色覆核、觀察，就連同影片一起複製，並保持在影片旁邊。不複製就在新機器重跑 |
+| 標註與描述覆核 | `golden/*.yaml`、`golden/reviews/*.yaml` | 已提交的會跟著 repo；還沒提交的要另外複製 |
+| 姿態模型 | `~/.vpp/models/rtmo-s/end2end.onnx` | 在新機器重新下載 |
+| 處理過的影片清單 | `~/.vpp/videos.json`、repo 根目錄的 `.vpp-ui.json` | 不用帶：裡面是舊機器的絕對路徑。在新機器用「加入影片」加回來 |
+
+要留意：模型、取樣率、圖寬、剪接門檻、提示詞任一項不同，執行指紋就不同，會另開執行目錄而不是沿用複製過去的那一個。不同機器上同一個模型的回答也不保證一樣，兩邊的成績要分開記。
 
 ### 準備後端：啟動與載入模型
 
@@ -70,7 +116,7 @@ vpp run C:\path\to\clip.mp4 --config config.yaml --full
 
 載入時最需要留意的是 context 長度與同時處理的請求數。兩者決定後端佔用多少記憶體，而後端的預設值未必適合你的機器。
 
-LM Studio（已在 Windows、RTX 4060 Ti 8 GB、32 GB RAM 上實測）：
+LM Studio（已在 Windows、RTX 4060 Ti 8 GB、32 GB RAM 上實測；`lms` 指令在 macOS 相同，尚未在 Mac 上實測）：
 
 ```powershell
 lms server start
@@ -235,6 +281,23 @@ vpp ui
 量到的只說不受鏡頭影響、或已經扣掉鏡頭影響的事：手相對於自己的臉和肩、兩人的左右順序；橫向移動會先扣掉鏡頭的橫移（用遮掉人之後的背景量）。鏡頭的推近、拉遠、變焦目前量不到，所以身形變大只會說「走近鏡頭，或鏡頭在推拉」。人有一部分在畫面外時不說位置；手被衣服蓋住或在畫面外時會直說量不到。沒有做角色覆核（`cast.review: false`）時沒有人確認骨架是誰，就不會交給觀察。
 
 安裝：`pip install -e ".[pose]"`（numpy、onnxruntime），並把 RTMO 的 ONNX 模型放到 `pose.model` 指的位置（預設 `~/.vpp/models/rtmo-s/end2end.onnx`）。模型來自 OpenMMLab 的 MMPose（Apache-2.0），下載 `rtmo-s_8xb32-600e_body7-640x640` 的 ONNX 壓縮檔後解開取出 `end2end.onnx`。缺套件或缺模型時，執行會印出 `[pose] skipped: …` 然後照常進行。
+
+下載模型（約 36 MB）：
+
+```bash
+# macOS、Linux
+mkdir -p ~/.vpp/models/rtmo-s && cd ~/.vpp/models/rtmo-s
+curl -LO https://download.openmmlab.com/mmpose/v1/projects/rtmo/onnx_sdk/rtmo-s_8xb32-600e_body7-640x640-dac2bf74_20231211.zip
+unzip -j rtmo-s_*.zip '*end2end.onnx'
+```
+
+```powershell
+# Windows
+New-Item -ItemType Directory -Force "$HOME\.vpp\models\rtmo-s" | Out-Null; Set-Location "$HOME\.vpp\models\rtmo-s"
+Invoke-WebRequest https://download.openmmlab.com/mmpose/v1/projects/rtmo/onnx_sdk/rtmo-s_8xb32-600e_body7-640x640-dac2bf74_20231211.zip -OutFile rtmo-s.zip
+Expand-Archive rtmo-s.zip -DestinationPath unpacked
+Get-ChildItem unpacked -Recurse -Filter end2end.onnx | Copy-Item -Destination .
+```
 
 ### 鏡頭偵測
 

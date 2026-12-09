@@ -28,6 +28,8 @@ SAME_APPEARANCE = 0.8
 CLEARLY_MORE_ALIKE = 0.25
 # What the review page saves into the run directory. With it there, the run goes on with the human's cast.
 REVIEW_FILE = "cast_review.json"
+# Written while the run waits for the person although a review is saved, with the reason; the interface reads it.
+PENDING_FILE = "cast_review.pending"
 
 
 class ReviewPending(Exception):
@@ -356,6 +358,7 @@ class _Review(_Lenient):
     characters: list[_ReviewedCharacter]
     shots: list[_ReviewedShot]
     boxes: list[_ReviewedBox] = []
+    looked: bool = False   # saved from a page that showed the clothing fields: the person has seen them
 
 
 def read_review(path: Path) -> Optional[dict]:

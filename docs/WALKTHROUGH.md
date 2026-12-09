@@ -40,6 +40,8 @@ pip install -e ".[dev,audio]"
 
 之後每次開新的 PowerShell，都要先進到 repo 目錄並執行 `.venv\Scripts\Activate.ps1`，`vpp` 指令才找得到。
 
+本文件的指令以 Windows 的 PowerShell 寫成。在 macOS 上安裝見 README 的「macOS（zsh）逐步」；之後各節的 `vpp` 與 `lms` 指令相同，只有三處不同：啟用環境用 `source .venv/bin/activate`、路徑用正斜線（例如 `~/Movies/clip.mp4`）、PowerShell 的 `Copy-Item` 換成 `cp`。Mac 上還沒有用真實模型實際走過這份文件。
+
 ## 1. 準備模型
 
 `vpp` 不會幫你啟動後端或載入模型，這一步要自己做。

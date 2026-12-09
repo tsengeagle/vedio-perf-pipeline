@@ -143,7 +143,7 @@ function line(v, state) {
   const jobHere = state.job.running && state.job.video === v.id;
   const ann = !v.annotation ? mark("沒有", "todo") : v.annotation.error ? mark("讀不進來", "err") : mark(`${v.annotation.beats} 個 beat`, "done");
   const ran = jobHere ? mark(jobName(state) + "中…") : !run ? mark("還沒掃描角色", "todo")
-    : stage === "review" ? mark("等你覆核角色") : stage === "reviewed" ? mark("角色已確認，待觀察")
+    : stage === "review" ? mark(run.why || "等你覆核角色") : stage === "reviewed" ? mark("角色已確認，待觀察")
     : stage === "started" ? mark("角色掃描沒有跑完") : mark(`觀察完成：${run.beats} 個 beat`, "done");
   const score = !s || s.description_reviewed === undefined || s.description_reviewed === null ? mark("—", "todo")
     : mark(`描述正確率 ${pct(s.description_correct_rate)}` + (s.description_pending ? `，待覆核 ${s.description_pending} 筆` : ""), s.description_pending ? "" : "done");
@@ -202,7 +202,7 @@ function card(v, state) {
         disabled: !idle, onclick: () => post("/api/run", { id: v.id }) });
 
   const castText = !run || !run.cast_page ? mark("角色掃描之後才有", "todo")
-    : stage === "review" ? mark("等你覆核角色") : mark("已覆核並存檔", "done");
+    : stage === "review" ? mark(run.why || "等你覆核角色") : mark("已覆核並存檔", "done");
   const t = v.times || {}, st = (done, key) => (done ? "done" : next === key ? "now" : "todo");
   const reviewed = !!(s0 && s0.description_reviewed !== undefined && s0.description_reviewed !== null && !s0.description_pending);
 
