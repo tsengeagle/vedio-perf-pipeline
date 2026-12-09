@@ -1,6 +1,9 @@
 """Human-readable run report."""
 from __future__ import annotations
 
+from .cast import look_text
+from .people import details_text
+
 
 def _cell(text: str) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
@@ -58,6 +61,13 @@ def render(source: dict, health: dict, observation: dict, segments: list[dict]) 
         ]
         out.append("")
     cuts = ", ".join(f"{c:.2f}s" for c in observation["shots"]) or "無"
+    worn = [(c["id"], look_text(c.get("look"))) for c in observation.get("characters") or []]
+    if any(text for _, text in worn):
+        out += ["## 角色的服裝與外觀", "", *[f"- {who}：{text}" for who, text in worn if text], ""]
+    if observation.get("camera"):
+        out += ["## 鏡頭運動（量測）", "", "| 鏡頭 | 時間 | 鏡頭運動 |", "|---|---|---|"]
+        out += [f"| {s['shot']} | {s['start']:.2f}s–{s['end']:.2f}s | {s['summary'] or '太短，沒有量'} |" for s in observation["camera"]]
+        out.append("")
     out += [f"## 剪接點（來源：{observation['shots_source']}）", "", cuts, "", "## 表演節拍", ""]
     if not observation["beats"]:
         out.append("未記錄到節拍。")
@@ -72,7 +82,11 @@ def render(source: dict, health: dict, observation: dict, segments: list[dict]) 
             out.append(f"- 合併自逐段記錄：{_ranges(beat['sources'])}")
         if beat.get("mood"):
             out.append(f"- 氣氛（模型判斷，非觀察）：{beat['mood']}")
+        for line in beat.get("camera_measured") or []:
+            out.append(f"- 鏡頭運動（量測）：{line}")
         out += ["", beat["desc"], ""]
+        if beat.get("details"):
+            out += ["細節（模型逐人回答，未經覆核）：", *[f"- {line}" for line in details_text(beat["details"])], ""]
         if beat.get("dialogue"):
             out += ["對話（語音轉錄）："]
             out += [f"- [{d['start']:.2f}s–{d['end']:.2f}s] {d['text']}" for d in beat["dialogue"]]

@@ -24,6 +24,10 @@ h2:first-child{margin-top:0}
 .hint{color:#a0a6b0;font-size:13px;margin:4px 0}
 .item{border:1px solid #3a3f47;border-radius:8px;padding:8px;margin:8px 0;background:#1c1f24}
 .item.done{border-color:#23804a}
+.look{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 10px;margin-top:6px}
+.look label{display:flex;align-items:center;gap:6px;font-size:12px;color:#8a909a}
+.look label span{white-space:nowrap;min-width:5.5em}
+.look input{flex:1;min-width:0}
 .item.now{background:#26221a}
 .item input[type=text]{flex:1;min-width:160px}
 .badge{font:700 18px ui-monospace,monospace;color:#15171a;background:#ffb020;border-radius:6px;min-width:30px;text-align:center;padding:2px 6px}
@@ -308,7 +312,8 @@ function problems() {
 function toJson() {
   return JSON.stringify({
     video: DATA.name,
-    characters: state.characters.map((c) => ({ id: c.id, desc: c.desc.trim(), minor: !!c.minor, frame: c.frame || null, origin: c.origin || [] })),
+    characters: state.characters.map((c) => ({ id: c.id, desc: c.desc.trim(), minor: !!c.minor, frame: c.frame || null, origin: c.origin || [],
+      look: Object.fromEntries(Object.entries(c.look || {}).map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v)) })),
     shots: state.shots.map((s) => ({ shot: s.shot, present: s.present.map((p) => ({ id: p.id, position: p.position.trim() })) })),
     // Every box with the verdict on it: `model` is the scan's label, `id` who it really is, `wrong` a box around nobody.
     boxes: DATA.shots.flatMap((s) => s.frames.flatMap((f) => f.boxes.map((b, i) => {
@@ -433,8 +438,20 @@ function renderChars() {
         el("label", {}, minor, " 次要（不進描述）"),
         el("span", { className: "hint", textContent: n ? `出現在 ${n} 個鏡頭` : "沒有出現在任何鏡頭" }),
         others.length ? pickLabel("", others, (to) => mergeInto(c, to), "其實是同一個人，併入…") : null,
-        btn("刪除", "", () => removeChar(c)))));
+        btn("刪除", "", () => removeChar(c))),
+      DATA.look && !c.minor ? lookRow(c) : null));
   }
+}
+// What the character wears, field by field: the model's words to start from, corrected here. "沒有穿" is an answer.
+function lookRow(c) {
+  c.look = c.look || {};
+  const row = el("div", { className: "look" });
+  for (const [key, name] of Object.entries(DATA.look)) {
+    const input = el("input", { type: "text", value: c.look[key] || "", placeholder: key === "extras" ? "沒有就留空" : "沒有穿、看不到也可以寫" });
+    input.oninput = () => { c.look[key] = input.value; changed(false); };
+    row.append(el("label", {}, el("span", { textContent: name }), input));
+  }
+  return row;
 }
 // The joints a pose model measured, drawn over the frame in the colour of whoever the box is said to be.
 const SVG = "http://www.w3.org/2000/svg";

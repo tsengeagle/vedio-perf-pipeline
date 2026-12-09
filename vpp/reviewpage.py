@@ -38,6 +38,8 @@ def build_page(
         item["gold_end"] = ends.get(round(entry.gold_start, 3)) if item["matched"] else pair.get("pred_end")
         item["images"] = [u for u in (_uri(reviews_path.parent, k) for k in entry.keyframes) if u]
         item["measured"] = pair.get("pred_measured")
+        item["camera"] = pair.get("pred_camera") or []
+        item["details"] = pair.get("pred_details") or []
         people = pair.get("pred_people")
         item["people"] = people if people and len(people) == len(item["images"]) else None
         # What was said of the same stretch the time before, and what the person made of it: the new text is read against it.

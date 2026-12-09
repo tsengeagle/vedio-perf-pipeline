@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from . import corrections, llm, store
 from .config import PipelineConfig
+from .people import details_text, look_text
 from .pipeline import PROMPT_DIR, ask_json
 
 SECTIONS = [
@@ -144,7 +145,12 @@ def _beat_text(beat: dict, previous: dict | None, observation: dict, source: dic
         "",
         "## 角色",
     ]
-    lines += [f"- {c['id']}：{c['desc']}" for c in observation.get("characters", [])] or ["- unknown"]
+    for c in observation.get("characters", []):
+        lines.append(f"- {c['id']}：{c['desc']}")
+        if look_text(c.get("look")):
+            lines.append(f"  服裝與外觀：{look_text(c.get('look'))}")
+    if not observation.get("characters"):
+        lines.append("- unknown")
     if previous:
         lines += ["", "## 前一個節拍（僅供推導初始狀態，不得在 Prompt 中引用）", previous["desc"]]
     lines += [
@@ -156,6 +162,10 @@ def _beat_text(beat: dict, previous: dict | None, observation: dict, source: dic
         f"攝影：{beat.get('camera') or 'unknown'}",
         f"描述：{beat['desc']}",
     ]
+    if beat.get("camera_measured"):
+        lines.append("鏡頭運動（逐格量測，運鏡以這裡為準）：" + "；".join(beat["camera_measured"]))
+    if beat.get("details"):
+        lines += ["各人的細節（模型逐人回答）："] + [f"- {line}" for line in details_text(beat["details"])]
     if beat.get("desc_model"):
         lines.append("（這段描述已由看過影片的人更正，以它為準。）")
     if beat.get("mood"):

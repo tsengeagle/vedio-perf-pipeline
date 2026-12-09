@@ -55,6 +55,8 @@ def default_behaviour(req):
     if req["kind"] == "cards":
         evidence = re.search(r"- (F\d{4})", req["user_text"]).group(1)
         return reply(json.dumps(good_card(evidence)))
+    if req["kind"] == "look":
+        return reply(json.dumps({"top": "red shirt", "bottom": "沒有穿", "feet": "看不到", "extras": "", "hair": "short", "build": "slim"}))
     ids = req["frame_ids"]
     if req["kind"] == "cast":
         first = "還沒有已知的角色" in req["user_text"]
@@ -66,7 +68,9 @@ def default_behaviour(req):
         who = re.findall(r"^- ([A-H])（", req["user_text"].split("### 這個鏡頭中的人")[1], flags=re.M)
         return reply(json.dumps({
             "people": [{"who": w, "start_pose": "坐著", "end_pose": "站著" if i == 0 else "坐著", "moves": i == 0, "desc": f"{w} acts", "start_frame": ids[0], "end_frame": ids[-1],
-                        "end_state": f"{w} at rest"} for i, w in enumerate(who)],
+                        "end_state": f"{w} at rest",
+                        **({"face": f"{w} frowns", "limbs": f"{w} hands on knees", "skin": "看不出來", "outfit": "同登記"}
+                           if "- face：" in req["user_text"] else {})} for i, w in enumerate(who)],
             "contact": "", "camera": "medium shot", "setting": "a room"}))
     if req["kind"] == "locate":
         return reply(json.dumps({"people": [{"who": "A", "box": [100, 200, 500, 900]}]}))
@@ -113,7 +117,7 @@ class FakeLLM:
                 texts = [p["text"] for p in parts if p["type"] == "text"]
                 req = {
                     "kind": next((kind for kind, mark in [
-                        ("probe", "vision test"), ("correct", "修訂員"), ("cast", "角色辨識員"), ("locate", "影格標示員"), ("people", "已經確認在場的人"), ("merge", "\"mood\""), ("cards", "character_definition"), ("review", "spatial_issues"),
+                        ("probe", "vision test"), ("look", "外觀記錄員"), ("correct", "修訂員"), ("cast", "角色辨識員"), ("locate", "影格標示員"), ("people", "已經確認在場的人"), ("merge", "\"mood\""), ("cards", "character_definition"), ("review", "spatial_issues"),
                         ("pass1", "intervals"), ("narrative", "表演短文")] if mark in system), "observe"),
                     "system": system,
                     "user_text": texts[0],
