@@ -141,7 +141,8 @@ def read(out_root: Path, limit: int = 20) -> dict[str, list[dict]]:
         elif key in runs and kind == "end":
             runs[key].update({**event, "ended": at, "seconds": round(at - runs[key]["started"], 1)})
     by_step: dict[str, list[dict]] = {}
-    for run in sorted(runs.values(), key=lambda r: -r["started"]):
+    # Started at the same moment, as far as the clock tells: the one written later is the newer.
+    for _, run in sorted(enumerate(runs.values()), key=lambda item: (-item[1]["started"], -item[0])):
         if run["outcome"] is None:
             run["outcome"] = "running" if _alive(run.get("pid")) else "interrupted"
         run.pop("pid", None)
