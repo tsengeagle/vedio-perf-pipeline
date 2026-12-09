@@ -354,6 +354,16 @@ class Workspace:
             args += ["--reviews", str(self.reviews(entry))]
         self.job.start("text", vid, args, self.root)
 
+    def confirmed_cast(self, entry: dict) -> list[dict]:
+        """The characters of the saved cast review of the run last worked on; none before that review."""
+        run = self.run_dir(entry)
+        try:
+            review = cast.read_review(run / cast.REVIEW_FILE) if run else None
+        except ValueError:
+            review = None
+        return [{"id": c["id"], "desc": c["desc"]} for c in sorted((review or {}).get("characters", []), key=lambda c: c["id"])
+                if not c.get("minor")]
+
     def generate(self, vid: str) -> None:
         """Hand the cards of the run to ComfyUI."""
         entry = self.entry(vid)
@@ -400,7 +410,8 @@ class Workspace:
             if entry["cuts"] is None:
                 self.detect(vid, None)
             out = Path(entry["path"]).with_name(entry["id"] + "_annotate")
-            target, _ = build_page(Path(entry["path"]), out, entry["id"], self.annotation(entry), entry["threshold"])
+            target, _ = build_page(Path(entry["path"]), out, entry["id"], self.annotation(entry), entry["threshold"],
+                                   self.confirmed_cast(entry))
         elif kind == "cast":
             run = self.run_dir(entry)
             target = run / "cast_review.html" if run else None
