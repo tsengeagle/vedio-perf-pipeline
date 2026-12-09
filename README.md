@@ -3,6 +3,7 @@
 把參考短片拆解成可追溯的表演觀察、原片關鍵幀、表演短文，以及可獨立使用的 AI 影片生成 Prompt 卡。命令列工具名稱為 `vpp`，在 Windows、macOS、Linux 原生執行。
 
 - 操作範例（從準備模型到看完結果）：[`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md)
+- 流程相依性（哪些步驟要照順序、哪些可以單獨做或重做）：[`docs/PIPELINE_FLOW.md`](docs/PIPELINE_FLOW.md)
 - 交接與設計說明：[`docs/HANDOVER.md`](docs/HANDOVER.md)
 - Golden set 與評測：[`golden/README.md`](golden/README.md)
 - 術語表：[`docs/GLOSSARY.md`](docs/GLOSSARY.md)
