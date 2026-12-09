@@ -308,7 +308,7 @@ class Workspace:
         args = ["run", entry["path"], "--config", str(self.config)] + (["--full"] if full else [])
         try:   # the cuts the person confirmed, when there is an annotation that can be read
             golden.load_annotation(self.annotation(entry))
-            args += ["--cuts-from", str(self.annotation(entry))]
+            args += ["--cuts-from", str(self.annotation(entry)), "--beats-from", str(self.annotation(entry))]
         except ValueError:
             pass
         self.job.start("run", vid, args, self.root)

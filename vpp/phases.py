@@ -100,6 +100,36 @@ def group(numbered: list[tuple[int, dict]], threshold: float, max_seconds: float
     return [part for run in runs for part in ([run] if held(run) else _within(run, max_seconds))]
 
 
+def group_units(numbered: list[tuple[int, dict]], units: list[tuple[float, float]], threshold: float,
+                max_seconds: float) -> list[tuple[list[tuple[int, dict]], Optional[tuple[float, float]]]]:
+    """Segment beats gathered into the beats a person marked, whatever shots those run through.
+
+    Each record goes to the marked beat its middle falls in. What lies outside every marked beat is grouped
+    the usual way. Returns the groups in order of time, each with the marked beat it stands for, if any.
+    """
+    def unit_of(beat: dict) -> Optional[int]:
+        middle = (beat["start"] + beat["end"]) / 2
+        return next((i for i, (start, end) in enumerate(units) if start - 1e-6 <= middle < end), None)
+
+    out: list[tuple[list[tuple[int, dict]], Optional[tuple[float, float]]]] = []
+    loose: list[tuple[int, dict]] = []
+    current: Optional[int] = None
+    for n, beat in numbered:
+        index = unit_of(beat)
+        if index is None:
+            loose.append((n, beat))
+            current = None
+            continue
+        if loose:
+            out += [(part, None) for part in group(loose, threshold, max_seconds)]
+            loose = []
+        if index != current:
+            out.append(([], units[index]))
+            current = index
+        out[-1][0].append((n, beat))
+    return out + [(part, None) for part in group(loose, threshold, max_seconds)]
+
+
 def pick_keyframes(members: list[dict], start: float, end: float) -> list[dict]:
     """Up to three evidence frames for a phase: its first, its last and the one nearest the middle."""
     seen: dict[str, dict] = {}
@@ -174,10 +204,19 @@ def attach_dialogue(beats: list[dict], timeline: Optional[list[dict]]) -> None:
         owner["dialogue"].append({"start": entry["start"], "end": entry["end"], "text": entry["text"].strip()})
 
 
+def _heading(members: list[tuple[int, dict]]) -> str:
+    shots = sorted({beat["shot"] for _, beat in members})
+    if len(shots) == 1:
+        return f"鏡頭 {shots[0]}，同一個階段的記錄："
+    # Only a beat a person marked runs through a cut.
+    return (f"鏡頭 {shots[0]} 到 {shots[-1]}，同一個 beat 的記錄（中間有剪接，但人指定這是同一段表演；"
+            "寫成一段連續的描述，鏡頭換了要交代）：")
+
+
 def _request(members: list[tuple[int, dict]], characters: list[dict], setting: str, timeline) -> str:
     lines = [f"場景：{setting or 'unknown'}", "", "角色："]
     lines += [f"- {c['id']}：{c['desc']}" for c in characters] or ["- unknown"]
-    lines += ["", f"鏡頭 {members[0][1]['shot']}，同一個階段的記錄："]
+    lines += ["", _heading(members)]
     spoken = set()
     for n, beat in members:
         lines.append(f"記錄 {n}｜{beat['start']:.2f}s–{beat['end']:.2f}s｜主動者 {beat['initiator'] or 'unknown'}"
@@ -198,7 +237,7 @@ def _request_people(members: list[tuple[int, dict]], characters: list[dict], set
     # Only the people of this shot are named: given the whole cast, the rewrite writes the absent ones in.
     lines = [f"場景：{setting or 'unknown'}", "", "在場的人："]
     lines += [f"- {c['id']}：{c['desc']}" for c in characters if c["id"] in here]
-    lines += ["", f"鏡頭 {members[0][1]['shot']}，同一個階段的記錄，依人分開："]
+    lines += ["", _heading(members)[:-1] + "，依人分開："]
     for who in here:
         lines += ["", f"{who}："]
         for n, beat in members:
@@ -227,15 +266,21 @@ def consolidate(
     ask: Callable[..., dict],
     log: Callable[[str], None],
     backoff: float,
+    units: Optional[list[tuple[float, float]]] = None,
 ) -> tuple[list[dict], dict]:
     """Merge segment beats into phases. Returns the merged beats and what the rewriting calls did.
+
+    `units`: the beats a person marked. Inside them the records are merged into exactly those beats, across
+    cuts where the person said so; the model's own grouping applies only outside them.
 
     A group whose rewrite failed is still one beat, described in its first member's words, and the
     next run asks again.
     """
     system_all = system
     labels = {c["id"].strip().upper() for c in characters}
-    groups = group(list(enumerate(segment_beats, 1)), threshold, max_seconds)
+    numbered = list(enumerate(segment_beats, 1))
+    marked = group_units(numbered, units, threshold, max_seconds) if units else [(g, None) for g in group(numbered, threshold, max_seconds)]
+    groups = [members for members, _ in marked]
     merged: list[dict] = []
     stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "by_status": {}}
     for index, members in enumerate(groups, 1):
@@ -262,7 +307,11 @@ def consolidate(
             store.write_json(cache, record)
         stats["by_status"][record["status"]] = stats["by_status"].get(record["status"], 0) + 1
         text = PhaseText.model_validate(record["text"]) if record["status"] == llm.OK else None
-        merged.append(build_beat(members, text, labels))
+        beat = build_beat(members, text, labels)
+        unit = marked[index - 1][1]
+        if unit:
+            beat.update(start=unit[0], end=unit[1], unit="annotation")
+        merged.append(beat)
     for stale in sorted((run_dir / "phases").glob("p*.json"))[len(groups):]:
         stale.unlink()
     return finish(merged), stats

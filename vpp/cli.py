@@ -317,7 +317,11 @@ def _run_one(video: Path, cfg, out, args) -> int:
         if getattr(args, "cuts_from", None):
             cuts = golden.load_annotation(Path(args.cuts_from)).shots
             print(f"cuts: {len(cuts)} confirmed in {args.cuts_from}")
-        run_dir, health = pipeline.run(video, cfg, out, cuts=cuts)
+        marked = None
+        if getattr(args, "beats_from", None):
+            marked = [(b.start, b.end) for b in golden.load_annotation(Path(args.beats_from)).beats]
+            print(f"beats: {len(marked)} marked in {args.beats_from}")
+        run_dir, health = pipeline.run(video, cfg, out, cuts=cuts, beats=marked)
     except cast.ReviewPending as pending:
         print(f"[paused] the cast scan is done and needs your review.\n"
               f"  1. open in a browser: {pending.page}\n"
@@ -348,6 +352,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--config", default="config.yaml")
     r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
     r.add_argument("--cards", action="store_true", help="also generate cards when every segment succeeded")
+    r.add_argument("--beats-from", default=None, help="an annotation file: describe the beats marked in it instead of "
+                   "letting the model cut the beats; they may run through cuts (one video only)")
     r.add_argument("--cuts-from", default=None, help="an annotation file: use the cuts confirmed in it instead of "
                    "the detected ones (one video only)")
     r.add_argument("--full", action="store_true", help="cards, narrative and review too; exit 0 only if the DoD is met")
@@ -414,8 +420,8 @@ def main(argv: list[str] | None = None) -> int:
             videos = sorted(p for p in target.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES)
             if not videos:
                 raise ValueError(f"no video files in {target}")
-            if args.cuts_from:
-                raise ValueError("--cuts-from is for one video; give the video file, not a folder")
+            if args.cuts_from or args.beats_from:
+                raise ValueError("--cuts-from and --beats-from are for one video; give the video file, not a folder")
             # Each video is analysed and delivered independently; one failure does not stop the rest.
             codes = {}
             for video in videos:

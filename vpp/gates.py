@@ -134,7 +134,8 @@ def _g5_rules(observation: dict, duration: float) -> list[str]:
         last = beat["start"]
         if beat["end"] > duration + _TOLERANCE:
             problems.append(f"Beat {n} 超出片長")
-        if any(beat["start"] < cut < beat["end"] for cut in observation["shots"]):
+        # A beat a person marked may run through a cut: that is their reading of the performance.
+        if beat.get("unit") != "annotation" and any(beat["start"] < cut < beat["end"] for cut in observation["shots"]):
             problems.append(f"Beat {n} 跨越剪接點")
         roled = [(order[k["role"]], k["time"]) for k in beat["keyframes"] if k["role"] in order]
         if any(a[0] < b[0] and a[1] > b[1] for a in roled for b in roled):

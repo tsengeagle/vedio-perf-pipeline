@@ -246,4 +246,5 @@ def test_descriptions_are_reviewed_without_an_annotation(ws, tmp_path):
     (tmp_path / "golden").mkdir(exist_ok=True)
     (tmp_path / "golden" / "cuts.yaml").write_text(yaml.safe_dump(ANNOTATION, allow_unicode=True), encoding="utf-8")
     ws.run("cuts", False)
-    assert "--cuts-from" not in started[0] and started[1][-2:] == ["--cuts-from", str(tmp_path / "golden" / "cuts.yaml")]
+    assert "--cuts-from" not in started[0] and started[1][-4:] == [
+        "--cuts-from", str(tmp_path / "golden" / "cuts.yaml"), "--beats-from", str(tmp_path / "golden" / "cuts.yaml")]
