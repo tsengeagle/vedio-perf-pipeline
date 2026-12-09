@@ -62,3 +62,15 @@ audio:
 #   width: 832
 #   fps: 16
 #   seed: 0
+
+# 鏡頭偵測：量每個鏡頭的橫移、俯仰、推近拉遠、手持晃動，不問模型。預設開啟；需要 pip install -e ".[camera]"
+# camera:
+#   enabled: true
+#   fps: 4
+
+# 服裝分欄（角色掃描後每個角色多問一次，在角色覆核頁可以改）與逐人細節（表情、手腳、肌肉與皮膚、服裝狀態）
+# cast:
+#   look: true
+# observe:
+#   per_person: true
+#   details: true

@@ -14,7 +14,7 @@ PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 # Fields that do not change what the model is asked or what it sees.
 # The card stage is keyed separately, so changing it never invalidates observations.
 _FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True, "beats": True,
-                        "cast": True, "observe": True, "pose": True, "comfyui": True}
+                        "cast": True, "observe": True, "pose": True, "comfyui": True, "camera": True}
 
 
 class _Strict(BaseModel):
@@ -101,6 +101,9 @@ class CastConfig(_Strict):
     # Before observing, go through the video shot by shot and settle who is who. Later stages are then
     # told who is in each shot. One model call per shot.
     scan: bool = True
+    # After the scan, one more call per character: what they wear and look like, field by field (top, bottom,
+    # feet, extras, hair, build). Shown on the review page to be corrected, and told to the observation.
+    look: bool = False
     # Frames shown per shot; never more than llm.max_frames_per_call.
     frames_per_shot: int = Field(4, gt=0)
     # Stop after the scan and wait for a person to check it on the review page (cast_review.html in the
@@ -113,11 +116,23 @@ class CastConfig(_Strict):
     boxes: bool = True
 
 
+class CameraConfig(_Strict):
+    # With the cuts, measure what the camera does in each shot (pan, tilt, push-in or zoom, hand-held) from how
+    # the background moves. No model is asked. The observation is told, and the cards carry it.
+    # Needs `pip install -e ".[camera]"` (OpenCV); without it the run says so and goes on without.
+    enabled: bool = True
+    fps: float = Field(4.0, gt=0)
+
+
 class ObserveConfig(_Strict):
     # With the people of a shot known from the cast scan, ask what each of them does, one entry per
     # person, and work out who moved first from the frames they name. Without a settled cast for a
     # shot the segment is observed the old way, everything in one description.
     per_person: bool = False
+    # With per_person: ask four more things of each person (expression, where hands and feet are, muscle and
+    # skin, how the clothing differs from what is on record). Kept apart from the description, as details of the beat.
+    # Roughly doubles what the model writes for each person.
+    details: bool = False
 
 
 class PoseConfig(_Strict):
@@ -159,6 +174,7 @@ class PipelineConfig(_Strict):
     cast: CastConfig = CastConfig()
     observe: ObserveConfig = ObserveConfig()
     pose: PoseConfig = PoseConfig()
+    camera: CameraConfig = CameraConfig()
     comfyui: ComfyConfig = ComfyConfig()
 
 

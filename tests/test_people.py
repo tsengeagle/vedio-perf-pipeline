@@ -162,3 +162,83 @@ def test_posture_is_a_choice_and_is_shown_in_front_of_the_wording():
     assert people.to_observation(same, frames, present, cast_).beats[0].desc == "A：〔仰躺〕起身"
     unseen = {**answer, "people": [{**entry, "start_pose": "看不出來", "end_pose": "看不出來"}]}
     assert people.to_observation(unseen, frames, present, cast_).beats[0].desc == "A：起身"
+
+
+def test_details_of_a_stretch_are_gathered_per_person_in_time_order_without_repeats():
+    def record(start, end, **said):
+        return {"start": start, "end": end, "people": {"people": [{"who": "A", **said}]}}
+    found = people.details([
+        record(2.0, 4.0, face="笑", limbs="雙手抱胸", skin="看不出來", outfit="脫掉外套"),
+        record(0.0, 2.0, face="皺眉", limbs="雙手抱胸。", skin="", outfit="同登記"),
+        record(4.0, 6.0, face="哭"),
+        {"start": 0.0, "end": 2.0, "people": None},
+    ], 0.0, 4.0)
+    assert found == [{"who": "A", "face": ["皺眉", "笑"], "limbs": ["雙手抱胸"], "skin": [], "outfit": ["脫掉外套"]}]
+    assert people.details_text(found) == ["A 的表情：皺眉 → 笑", "A 的手腳：雙手抱胸", "A 的服裝：脫掉外套"]
+
+
+@needs_ffmpeg
+def test_clothing_is_asked_per_character_shown_for_review_and_told_to_the_observation(three_shots, server, tmp_path):  # noqa: F811
+    cfg = make_cfg(server, cast={"scan": True, "boxes": False, "frames_per_shot": 1, "look": True},
+                   observe={"per_person": True, "details": True})
+    with pytest.raises(cast.ReviewPending) as pending:
+        go(three_shots, cfg, tmp_path)
+    run_dir = pending.value.target.parent
+    looks = [r for r in server.requests if r["kind"] == "look"]
+    assert len(looks) == 2 and looks[0]["images"] == 1 and "要記錄的人：red shirt" in looks[0]["user_text"]
+    page = (run_dir / "cast_review.html").read_text(encoding="utf-8")
+    assert '"bottom": "沒有穿"' in page and '"上身"' in page
+    save_review(run_dir, {
+        "characters": [{"id": "A", "desc": "old", "origin": ["A"], "look": {"top": "robe", "bottom": " "}},
+                       {"id": "B", "desc": "young", "origin": ["B"]}],   # B: saved without it, goes on with the model's
+        "shots": [{"shot": n, "present": [{"id": "A", "position": "左"}, {"id": "B", "position": "右"}]} for n in (1, 2, 3)],
+    })
+    run_dir, health = go(three_shots, cfg, tmp_path)
+    # Asked again about the cast as the person left it (other descriptions), and then no more.
+    assert health["complete"] and len([r for r in server.requests if r["kind"] == "look"]) == 4
+    go(three_shots, cfg, tmp_path)
+    assert len([r for r in server.requests if r["kind"] == "look"]) == 4
+    asked = [r for r in server.requests if r["kind"] == "people"]
+    assert "  登記的服裝與外觀：上身：robe" in asked[0]["user_text"] and "下身" not in asked[0]["user_text"].split("- B（")[0].split("登記的服裝與外觀")[1]
+    assert "上身：red shirt；下身：沒有穿" in asked[0]["user_text"].split("- B（")[1]
+    assert asked[0]["user_text"].index("- face：") < asked[0]["user_text"].index("再回答整個畫面")
+    person = asked[0]["body"]["response_format"]["json_schema"]["schema"]["$defs"]["PersonAction"]
+    assert {"face", "limbs", "skin", "outfit"} <= set(person["required"])
+    obs = load(run_dir, "observation.json")
+    assert obs["characters"][0]["look"] == {"top": "robe"} and obs["characters"][1]["look"]["bottom"] == "沒有穿"
+    assert obs["beats"][0]["details"][0] == {"who": "A", "face": ["A frowns"], "limbs": ["A hands on knees"], "skin": [], "outfit": []}
+    assert "frowns" not in obs["beats"][0]["desc"]   # kept beside the description, not in it
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    assert "## 角色的服裝與外觀" in report and "- A 的表情：A frowns" in report
+
+
+@needs_ffmpeg
+def test_turning_the_details_on_asks_the_segments_again_and_keeps_the_cast_and_its_review(three_shots, server, tmp_path):  # noqa: F811
+    base = {"cast": {"scan": True, "boxes": False, "frames_per_shot": 1}, "observe": {"per_person": True}}
+    with pytest.raises(cast.ReviewPending) as pending:
+        go(three_shots, make_cfg(server, **base), tmp_path)
+    save_review(pending.value.target.parent, {
+        "characters": [{"id": "A", "desc": "old"}],
+        "shots": [{"shot": n, "present": [{"id": "A", "position": "左"}]} for n in (1, 2, 3)]})
+    first, _ = go(three_shots, make_cfg(server, **base), tmp_path)
+    before = len([r for r in server.requests if r["kind"] == "people"])
+    scans = len([r for r in server.requests if r["kind"] == "cast"])
+    again, _ = go(three_shots, make_cfg(server, cast=base["cast"], observe={"per_person": True, "details": True}), tmp_path)
+    assert again == first and len([r for r in server.requests if r["kind"] == "cast"]) == scans
+    assert len([r for r in server.requests if r["kind"] == "people"]) == 2 * before
+
+
+@needs_ffmpeg
+def test_clothing_is_asked_about_the_person_cut_out_of_the_frame_where_a_box_was_confirmed(three_shots, server, tmp_path):  # noqa: F811
+    cfg = make_cfg(server, cast={"scan": True, "boxes": False, "frames_per_shot": 1, "look": True})
+    with pytest.raises(cast.ReviewPending) as pending:
+        go(three_shots, cfg, tmp_path)
+    run_dir = pending.value.target.parent
+    frame = next(iter(load(run_dir, "cast.json")["shots"][0]["frames"]))
+    save_review(run_dir, {
+        "characters": [{"id": "A", "desc": "old"}],
+        "shots": [{"shot": n, "present": [{"id": "A", "position": "左"}]} for n in (1, 2, 3)],
+        "boxes": [{"frame": frame, "box": [0.1, 0.1, 0.5, 0.9], "id": "A", "added": True}]})
+    go(three_shots, cfg, tmp_path)
+    asked = [r for r in server.requests if r["kind"] == "look"][-1]
+    assert "從畫面中把他裁出來" in asked["user_text"] and (run_dir / "cast" / "looks" / "A.jpg").is_file()

@@ -8,15 +8,18 @@ from pathlib import Path
 from typing import Optional
 
 from . import store
-from .cast import LABELS, REVIEW_FILE
+from .cast import LABELS, LOOK, REVIEW_FILE
 
 _TEMPLATE = Path(__file__).with_name("cast.html")
 PAGE = "cast_review.html"
 
 
 def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Optional[dict] = None,
-          boxes: Optional[dict] = None) -> Path:
-    """Write the page into the run directory. It starts from the saved review when there is one, else from the scan."""
+          boxes: Optional[dict] = None, looks: Optional[dict] = None) -> Path:
+    """Write the page into the run directory. It starts from the saved review when there is one, else from the scan.
+    `looks` is what the model wrote of each character's clothing, by the scan's label: shown where the person has
+    not written their own."""
+    looks = looks or {}
     run_dir = Path(run_dir).resolve()
     shots = [{
         "shot": s["shot"], "start": s["start"], "end": s["end"], "status": s["status"], "count": s.get("count"),
@@ -30,7 +33,9 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
     added: list[dict] = []
     if review is not None:
         characters = [{"id": c["id"], "desc": c["desc"], "minor": c["minor"], "frame": c.get("frame"),
-                       "origin": c.get("origin") or []} for c in review["characters"]]
+                       "origin": c.get("origin") or [],
+                       "look": c.get("look") or looks.get(c["id"]) or {}}
+                      for c in review["characters"]]
         confirmed = {s["shot"]: s["present"] for s in review["shots"]}
         # What the person said about a box, where it differs from the character that stands for the scan's label.
         stands_for = {label: c["id"] for c in characters for label in c["origin"]}
@@ -50,7 +55,7 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
                                 for p in confirmed.get(s["shot"], [])]} for s in shots]
     else:
         characters = [{"id": c["id"], "desc": c["desc"], "minor": bool(c.get("minor")), "frame": c.get("frame"),
-                       "origin": [c["id"]]} for c in scanned["characters"]]
+                       "origin": [c["id"]], "look": looks.get(c["id"], {})} for c in scanned["characters"]]
         present = [{"shot": s["shot"], "ok": False,
                     "present": [{"id": p["id"], "position": p["position"], "appearance": p.get("appearance", "")}
                                 for p in said[s["shot"]]]} for s in shots]
@@ -61,6 +66,8 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
         "target": str(run_dir / REVIEW_FILE),
         "file_name": REVIEW_FILE,
         "labels": LABELS,
+        # The clothing fields are offered once the model was asked for them, or a saved review has them.
+        "look": LOOK if looks or any(c["look"] for c in characters) else None,
         "saved": review is not None,
         "boxed": boxes is not None,
         "posed": any("joints" in b for found in (boxes or {}).values() for b in found),

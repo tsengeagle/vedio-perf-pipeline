@@ -42,6 +42,8 @@ body.nobones .frames .pic svg{display:none}
 .before,.measured{background:#0d0f11;border-radius:6px;padding:8px 10px;margin:6px 0;font-size:14px;line-height:1.5}
 .before{border-left:3px solid #8a909a;color:#b8bec8}.before .who,.measured .who{font-size:12px;color:#8a909a;margin-bottom:4px}
 .before .said{color:#ffd479;margin-top:4px}
+details.more{background:#0d0f11;border-radius:6px;padding:6px 10px;margin:6px 0;font-size:14px;line-height:1.5}
+details.more summary{cursor:pointer;color:#8a909a;font-size:12px}details.more ul{margin:4px 0 0;padding-left:1.2em}
 .measured{border-left:3px solid #4cc9f0}.measured ul{margin:0;padding-left:1.2em}
 .frames figcaption{font:12px ui-monospace,monospace;color:#8a909a}
 .item input[type=text]{flex:1;min-width:260px}
@@ -288,6 +290,13 @@ function card(i, number) {
       el("div", { className: "who", textContent: "姿態量測（姿態模型量到的；模型寫這段描述時被告知了這些，並被要求不得矛盾）" }),
       e.measured.length ? el("ul", null, ...e.measured.map((line) => el("li", { textContent: line })))
         : el("div", { className: "hint", textContent: "這一段沒有量到確認過的角色" })));
+  }
+  if (e.camera && e.camera.length) item.append(el("div", { className: "measured" },
+    el("div", { className: "who", textContent: "鏡頭運動（逐格量到的）" }), el("div", { textContent: e.camera.join("；") })));
+  if (e.details && e.details.length) {
+    // Folded: the verdict is about the description; the details are looked up when wanted.
+    item.append(el("details", { className: "more" }, el("summary", { textContent: `細節：表情、手腳、肌肉與皮膚、服裝（${e.details.length} 項，模型逐人回答，不列入判定）` }),
+      el("ul", null, ...e.details.map((line) => el("li", { textContent: line })))));
   }
   const frames = el("div", { className: "frames" });
   e.images.forEach((src, k) => {

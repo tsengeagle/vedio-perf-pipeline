@@ -5,6 +5,8 @@ import re
 from itertools import permutations
 from typing import Optional
 
+from .people import details_text
+
 SHOT_TOLERANCE = 0.5
 BEAT_TOLERANCE = 1.0
 _EPS = 1e-9
@@ -141,6 +143,8 @@ def score(pred: dict, gold: dict) -> dict:
             "matched": gold is not None,
             "pred_desc": shown(beat.get("desc", "")),
             "pred_keyframes": [k["file"] for k in beat.get("keyframes", []) if k.get("file")],
+            "pred_camera": beat.get("camera_measured") or [],
+            "pred_details": [shown(line) for line in details_text(beat.get("details") or [])],
             # What the pose model measured for this beat and on its evidence frames, named as the description names people.
             "pred_measured": [shown(line) for line in (posed.get("beats") or [[]] * len(p_beats))[pi]] if posed else None,
             "pred_people": [[{**p, "id": shown(p["id"])} for p in (posed.get("keyframes") or {}).get(k["file"], [])]

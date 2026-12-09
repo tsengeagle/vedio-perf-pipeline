@@ -9,12 +9,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, conlist, create_model
 
 from . import llm, media, store
+from .people import LOOK, look_text  # noqa: F401
 from .phases import similarity
 
 LABELS = "ABCDEFGH"
@@ -137,7 +139,7 @@ def mark_minor(cast: list[dict], shots: list[dict]) -> None:
 
 
 def leads(cast: list[dict]) -> list[dict]:
-    return [{"id": c["id"], "desc": c["desc"]} for c in cast if not c.get("minor")]
+    return [{"id": c["id"], "desc": c["desc"], **({"look": c["look"]} if c.get("look") else {})} for c in cast if not c.get("minor")]
 
 
 def user_text(shot: int, start: float, end: float, cast: list[dict]) -> str:
@@ -192,6 +194,66 @@ def scan(
     result = {"source": "model", "characters": cast, "shots": shots}
     store.write_json(run_dir / "cast.json", result)
     return result, stats
+
+
+def _cut_out(image: Path, box: list[float], target: Path) -> Path:
+    """The part of a frame inside a box (fractions of the frame), with some room around it. The whole frame when it fails."""
+    x1, y1, x2, y2 = box
+    mx, my = 0.15 * (x2 - x1), 0.1 * (y2 - y1)
+    x1, y1, x2, y2 = max(0.0, x1 - mx), max(0.0, y1 - my), min(1.0, x2 + mx), min(1.0, y2 + my)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    crop = f"crop=iw*{x2 - x1:.4f}:ih*{y2 - y1:.4f}:iw*{x1:.4f}:ih*{y1:.4f}"
+    done = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(image), "-vf", crop, "-q:v", "3", str(target)], capture_output=True)
+    return target if done.returncode == 0 and target.is_file() else image
+
+
+def describe(run_dir: Path, cfg, prompt: tuple[str, str], scanned: dict, ask_json: Callable, log: Callable[[str], None],
+             backoff: float) -> tuple[dict, dict]:
+    """What each leading character wears and looks like, from the frame the scan saw them best in:
+    {label: {field: text}}. One call per character, kept in cast/looks.json while the question stays the same."""
+    stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
+    system, rules = prompt
+    model = create_model("Look", __base__=_Lenient, **{key: (str, ...) for key in LOOK})
+    cache = run_dir / "cast" / "looks.json"
+    kept = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else {}
+    looks, changed = {}, False
+    for c in scanned["characters"]:
+        if c.get("minor"):
+            continue
+        # Best: the largest box a person confirmed to be this character, cut out, so that nobody else is in the picture.
+        boxes = [b for b in scanned.get("boxes") or [] if b.get("id") == c["id"] and not b.get("wrong")]
+        box = max(boxes, key=lambda b: (b["box"][2] - b["box"][0]) * (b["box"][3] - b["box"][1]), default=None)
+        fid = box["frame"] if box else c.get("frame")
+        shot = next((s for s in scanned["shots"] if fid in (s.get("frames") or {})), None)
+        if shot is None:   # a character the person added: the first shot they are said to be in
+            shot = next((s for s in scanned["shots"] if s.get("frames") and any(p["id"] == c["id"] for p in s.get("present") or [])), None)
+            fid = next(iter(shot["frames"])) if shot else None
+        image = run_dir / "cast" / f"s{shot['shot']:04d}" / f"{fid}.jpg" if shot else None
+        if image is None or not image.is_file():
+            continue
+        where = next((p["position"] for p in shot.get("present") or [] if p["id"] == c["id"]), "")
+        text = rules + f"\n\n要記錄的人：{c['desc']}" + (
+            "\n這張圖是從畫面中把他裁出來的，邊緣可能帶到別人的一部分。" if box else f"\n他在畫面中的位置：{where}" if where else "")
+        key = hashlib.sha256(json.dumps([system, cfg.api_base, cfg.model, text, fid, box and box["box"]], ensure_ascii=False).encode("utf-8")).hexdigest()
+        record = kept.get(c["id"])
+        if record is None or record["key"] != key or record["status"] != llm.OK:
+            log(f"[cast] look of {c['id']}")
+            if box:
+                image = _cut_out(image, box["box"], run_dir / "cast" / "looks" / f"{c['id']}.jpg")
+            answer = ask_json(cfg, system, text, [("", image)], model, backoff)
+            stats["calls"] += answer["attempts"]
+            for name in ("prompt_tokens", "completion_tokens"):
+                stats[name] += answer["usage"][name]
+            record = {"key": key, "status": answer["status"], "detail": answer["detail"], "raw": answer["raw"],
+                      "look": {k: v.strip() for k, v in answer["value"].model_dump().items() if k in LOOK and v.strip()}
+                      if answer["status"] == llm.OK else {}}
+            kept[c["id"]] = record
+            changed = True
+        if record["look"]:
+            looks[c["id"]] = record["look"]
+    if changed:
+        store.write_json(cache, kept)
+    return looks, stats
 
 
 def box_model(known: list[str]) -> type[BaseModel]:
@@ -278,6 +340,7 @@ class _ReviewedCharacter(_Lenient):
     frame: Optional[str] = None
     # The scan's labels this character stands for; the review page uses it to relabel the model's boxes.
     origin: list[str] = []
+    look: dict[str, str] = {}
 
 
 class _ReviewedBox(_Lenient):
@@ -328,8 +391,9 @@ def apply_review(scanned: dict, review: dict) -> dict:
     for c in sorted(review["characters"], key=lambda c: c["id"]):
         first = next((s["shot"] for s in shots if any(p["id"] == c["id"] for p in s["present"])), None)
         frame = c["frame"] if c["frame"] in times else None
+        look = {k: v.strip() for k, v in (c.get("look") or {}).items() if k in LOOK and v.strip()}
         characters.append({"id": c["id"], "desc": c["desc"].strip(), "first_shot": first, "frame": frame,
-                           "time": times.get(frame), "minor": c["minor"]})
+                           "time": times.get(frame), "minor": c["minor"], **({"look": look} if look else {})})
     result = {"source": "human", "characters": characters, "shots": shots}
     if review.get("boxes"):
         # Kept with the verdicts: they say how far the model's boxes can be trusted, and where each person is.

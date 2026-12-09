@@ -26,7 +26,40 @@ class _Lenient(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
-def answer_model(who: list[str], frame_ids: list[str]) -> type[BaseModel]:
+# Asked of each person beside the description, and kept beside it: what a reader looks up, not what a beat is told by.
+DETAILS = {"face": "表情", "limbs": "手腳", "skin": "肌肉與皮膚", "outfit": "服裝"}
+_NOTHING = {"", UNSEEN, "同登記", "unknown", "無", "沒有"}
+# What a character wears and looks like, field by field; the names the review page and the prompts show.
+LOOK = {"top": "上身", "bottom": "下身", "feet": "鞋襪", "extras": "配件與手持物", "hair": "頭髮", "build": "體型與膚色"}
+
+
+def look_text(look: Optional[dict]) -> str:
+    """The fields that say something, on one line; empty when there are none."""
+    return "；".join(f"{name}：{look[key]}" for key, name in LOOK.items() if (look or {}).get(key))
+
+
+def details(records: list[dict], start: float, end: float) -> list[dict]:
+    """What the segments of a stretch said of each person's details, in time order, a repeated answer once:
+    [{"who", "face": [text], "limbs": [...], "skin": [...], "outfit": [...]}]. People with nothing said are left out."""
+    found: dict[str, dict[str, list[str]]] = {}
+    for record in sorted(records, key=lambda r: r["start"]):
+        if not record.get("people") or min(end, record["end"]) - max(start, record["start"]) <= 0.2:
+            continue
+        for person in record["people"].get("people") or []:
+            for key in DETAILS:
+                text = str(person.get(key) or "").strip().rstrip("。")
+                said = found.setdefault(person["who"], {k: [] for k in DETAILS})[key]
+                if text not in _NOTHING and text not in said:
+                    said.append(text)
+    return [{"who": who, **said} for who, said in sorted(found.items()) if any(said.values())]
+
+
+def details_text(found: list[dict]) -> list[str]:
+    """One line per person and kind, for the report, the cards and the review page."""
+    return [f"{d['who']} 的{name}：{' → '.join(d[key])}" for d in found for key, name in DETAILS.items() if d.get(key)]
+
+
+def answer_model(who: list[str], frame_ids: list[str], detailed: bool = False) -> type[BaseModel]:
     label = Literal[tuple(who)]  # type: ignore[valid-type]
     frame = Literal[tuple(frame_ids)]  # type: ignore[valid-type]
     person = create_model(
@@ -34,6 +67,7 @@ def answer_model(who: list[str], frame_ids: list[str]) -> type[BaseModel]:
         who=(label, ...), start_pose=(Literal[POSES], ...), end_pose=(Literal[POSES], ...),  # asked before the wording
         moves=(bool, ...), desc=(str, ...), start_frame=(frame, ...), end_frame=(frame, ...),
         end_state=(str, ...),
+        **({key: (str, ...) for key in DETAILS} if detailed else {}),
     )
     return create_model("PeopleObservation", __base__=_Lenient, people=(list[person], ...),
                         contact=(str, ...), camera=(str, ...), setting=(str, ...))
@@ -90,6 +124,9 @@ def roster_text(rules: str, present: list[dict], characters: list[dict], places:
     lines = [rules, "", "### 這個鏡頭中的人"]
     for p in present:
         lines.append(f"- {p['id']}（{p['position'] or '位置不明'}）：{desc[p['id']]}")
+        worn = look_text(next((c.get("look") for c in characters if c["id"] == p["id"]), None))
+        if worn:
+            lines.append(f"  登記的服裝與外觀：{worn}")
         seen = (places or {}).get(p["id"])
         if seen:
             lines.append(f"  人工確認過他在這個鏡頭中的位置（之後可能移動）：{'；'.join(seen)}")
@@ -147,10 +184,14 @@ def to_observation(value: dict, frames: dict[str, float], present: list[dict], c
 
 
 def observe(cfg, prompt: tuple[str, str], header: str, frames: dict[str, float], images: list, present: list[dict],
-            characters: list[dict], ask_json: Callable, backoff: float, places: Optional[dict] = None) -> dict:
-    """Same result shape as the combined observation, so the caller treats both alike."""
+            characters: list[dict], ask_json: Callable, backoff: float, places: Optional[dict] = None,
+            more: Optional[str] = None) -> dict:
+    """Same result shape as the combined observation, so the caller treats both alike.
+    `more` are the rules for the detail fields; given, each person is asked for them too."""
     system, rules = prompt
-    model = answer_model([p["id"] for p in present], list(frames))
+    if more:
+        rules = rules.replace("\n\n再回答整個畫面：", "\n\n" + more + "\n\n再回答整個畫面：") if "\n\n再回答整個畫面：" in rules else rules + "\n\n" + more
+    model = answer_model([p["id"] for p in present], list(frames), bool(more))
     answer = ask_json(cfg, system, header + "\n\n" + roster_text(rules, present, characters, places), images, model, backoff)
     answer["splits"] = 1
     if answer["status"] == llm.OK:
