@@ -45,10 +45,17 @@ table.list tr.v.open td{border-bottom:none}
 table.list tr.d td{padding:0 0 8px}
 table.list .card{margin:0}
 table.m{border-collapse:collapse;font-size:13px} table.m td{padding:1px 14px 1px 0;color:#c8d0dc} table.m td:first-child{color:#a0a6b0}
+#settings{margin:.4em 0 1em}#settings summary{cursor:pointer}table.settings td{padding:.25em .6em .25em 0;vertical-align:top}table.settings td:first-child{white-space:nowrap}table.settings input[type=number]{width:6em}table.settings input[type=text]{width:22em}
 </style>
 <main>
   <h1>vpp 影片表演分析</h1>
   <div id="config" class="hint"></div>
+  <details id="settings">
+    <summary>調整設定</summary>
+    <div id="fields"></div>
+    <div class="row"><button id="saveConfig" class="next" disabled>儲存設定</button><button id="resetConfig" disabled>放棄修改</button>
+      <span class="hint">直接改寫上面那個設定檔，檔案裡的註解會保留。有工作在執行時不能改。</span></div>
+  </details>
 
   <h2>處理過的影片</h2>
   <div id="videos"></div>
@@ -258,12 +265,48 @@ async function slowOut(what, path, body) {
 const slow = slowOut;
 
 let last = null, running = "";
+// The settings form is drawn again only when the file's values change, and never over unsaved edits.
+let drawnFields = "", edits = {};
+function drawSettings(c) {
+  $("settings").hidden = !!c.error;
+  if (c.error || Object.keys(edits).length) return;
+  const key = JSON.stringify(c.fields);
+  if (key === drawnFields) return;
+  drawnFields = key;
+  const mark = () => { const dirty = Object.keys(edits).length > 0; $("saveConfig").disabled = !dirty; $("resetConfig").disabled = !dirty; };
+  const rows = c.fields.map((f) => {
+    const change = (value) => { if (value === f.value || value === "" || Number.isNaN(value)) delete edits[f.name]; else edits[f.name] = value; mark(); };
+    let input;
+    if (f.kind === "bool") {
+      input = el("input", { type: "checkbox", checked: f.value, onchange: () => change(input.checked) });
+    } else if (f.kind === "choice") {
+      input = el("select", { onchange: () => change(input.value) }, ...f.choices.map((x) => el("option", { value: x, textContent: x, selected: x === f.value })));
+    } else if (f.kind === "text") {
+      input = el("input", { type: "text", value: f.value, oninput: () => change(input.value.trim()) });
+    } else {
+      input = el("input", { type: "number", value: f.value, step: f.kind === "int" ? 1 : "any", min: 0, oninput: () => change(input.value === "" ? "" : Number(input.value)) });
+    }
+    return el("tr", null, el("td", { textContent: f.label }), el("td", null, input), el("td", { className: "hint", textContent: f.hint }));
+  });
+  $("fields").replaceChildren(el("table", { className: "settings" }, ...rows));
+  mark();
+}
+async function saveSettings() {
+  const sent = edits;
+  edits = {};
+  drawnFields = "";
+  const out = await post("/api/config", { values: sent });
+  if (out) flash("設定已儲存；下一次執行的步驟會用新的設定");
+  else { edits = sent; }
+}
+
 function render(state) {
   last = state;
   const job0 = state.job;
   const c = state.config;
   $("config").replaceChildren(...(c.error ? [el("span", { className: "err", textContent: `設定檔 ${c.path} 讀不進來：${c.error}` })]
-    : ["設定檔 ", el("code", { textContent: c.path }), `　模型 ${c.model}　鏡頭門檻 ${c.scene_threshold}　beat 單位 ${c.unit}　逐人觀察 ${c.per_person ? "開" : "關"}`]));
+    : ["設定檔 ", el("code", { textContent: c.path }), `　模型 ${c.model}　取樣每秒 ${c.fine_fps} 格（每 ${+(1 / c.fine_fps).toFixed(2)} 秒一格）　鏡頭門檻 ${c.scene_threshold}　beat 單位 ${c.unit}　逐人觀察 ${c.per_person ? "開" : "關"}　姿態偵測 ${c.pose ? "開" : "關"}`]));
+  drawSettings(c);
   $("goldenDir").textContent = state.golden;
   // Typing in a threshold box must survive the periodic refresh.
   const typing = document.activeElement && document.activeElement.tagName === "INPUT" && $("videos").contains(document.activeElement);
@@ -318,6 +361,8 @@ async function browse(dir) {
     !out.videos.length && !out.folders.length ? el("div", { className: "hint", textContent: "（這裡沒有資料夾或影片）" }) : null);
 }
 $("browseBtn").onclick = () => ($("browser").hidden ? browse(localStorage.getItem("vpp-ui:dir") || "") : ($("browser").hidden = true));
+$("saveConfig").onclick = saveSettings;
+$("resetConfig").onclick = () => { edits = {}; drawnFields = ""; if (last) drawSettings(last.config); };
 $("scanBtn").onclick = async () => {
   const before = last ? last.videos.length : 0;
   const out = await slowOut("尋找處理過的影片", "/api/scan");

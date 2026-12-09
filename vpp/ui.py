@@ -24,7 +24,7 @@ from urllib.request import url2pathname
 
 import yaml
 
-from . import cast, castpage, corrections, golden, humanreview, media, reader, store
+from . import cast, castpage, configedit, corrections, golden, humanreview, media, reader, store
 from .annotate import build_page
 from .config import load_config
 
@@ -296,7 +296,8 @@ class Workspace:
         try:
             cfg = load_config(self.config)
             config = {"path": str(self.config), "model": cfg.llm.model, "scene_threshold": cfg.sampling.scene_threshold,
-                      "per_person": cfg.observe.per_person, "unit": cfg.beats.unit, "error": None}
+                      "per_person": cfg.observe.per_person, "unit": cfg.beats.unit, "error": None,
+                      "fine_fps": cfg.sampling.fine_fps, "pose": cfg.pose.enabled, "fields": configedit.fields(cfg)}
         except (OSError, ValueError) as exc:
             config = {"path": str(self.config), "error": str(exc).splitlines()[0]}
         return {"config": config, "golden": str(self.golden), "job": self.job.state(),
@@ -354,6 +355,17 @@ class Workspace:
         with_annotation = ["--golden", str(self.annotation(entry))] if self.annotation(entry).is_file() else []
         return ["eval", "score", *with_annotation, "--pred", str(run / "observation.json"),
                 "--out", str(self.eval_dir(entry)), "--video", entry["path"], "--reviews", str(self.reviews(entry))]
+
+    def configure(self, changes: dict) -> list[str]:
+        """Change settings in the config file. Not while something runs: it was started under the old ones."""
+        if self.job.running():
+            raise UiError("有工作在執行；等它結束或先按停止，再改設定")
+        try:
+            return configedit.apply(self.config, changes)
+        except configedit.ConfigEditError as exc:
+            raise UiError(str(exc)) from exc
+        except (OSError, ValueError) as exc:
+            raise UiError(f"設定檔改不了：{str(exc).splitlines()[0]}") from exc
 
     def doctor(self) -> None:
         self.job.start("doctor", "", ["doctor", "--config", str(self.config)], self.root)
@@ -584,6 +596,8 @@ def make_handler(ws: Workspace) -> type[BaseHTTPRequestHandler]:
                     ws.detect(entry["id"], None)
                 elif url.path == "/api/scan":
                     ws.discover()
+                elif url.path == "/api/config":
+                    ws.configure(data.get("values") or {})
                 elif url.path == "/api/remove":
                     ws.remove(data.get("id", ""))
                 elif url.path == "/api/detect":

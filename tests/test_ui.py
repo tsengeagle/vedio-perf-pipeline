@@ -248,3 +248,28 @@ def test_descriptions_are_reviewed_without_an_annotation(ws, tmp_path):
     ws.run("cuts", False)
     assert "--cuts-from" not in started[0] and started[1][-4:] == [
         "--cuts-from", str(tmp_path / "golden" / "cuts.yaml"), "--beats-from", str(tmp_path / "golden" / "cuts.yaml")]
+
+
+def test_settings_are_changed_in_the_config_file_and_its_comments_stay(ws, tmp_path):
+    from vpp import configedit
+    path = tmp_path / "config.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "sampling:\n  fine_fps: 2.0    # 每秒幾格\n  coarse_fps: 0.5\n", encoding="utf-8")
+    fields = {f["name"]: f for f in ws.state()["config"]["fields"]}
+    assert fields["sampling.fine_fps"]["value"] == 2.0 and fields["pose.enabled"]["value"] is False
+    assert ws.configure({"sampling.fine_fps": 4, "pose.enabled": True, "beats.unit": "phase", "llm.max_frames_per_call": 8.0}) == [
+        "sampling.fine_fps", "pose.enabled", "beats.unit", "llm.max_frames_per_call"]
+    text = path.read_text(encoding="utf-8")
+    assert "  fine_fps: 4    # 每秒幾格" in text and "  coarse_fps: 0.5" in text and "pose:\n  enabled: true" in text
+    state = ws.state()["config"]
+    assert state["fine_fps"] == 4.0 and state["pose"] is True and state["unit"] == "phase"
+    # Nothing changed, nothing written; what is not offered, cannot be used or breaks the config is refused whole.
+    assert ws.configure({"sampling.fine_fps": 4}) == []
+    for bad in ({"llm.api_key": "x"}, {"sampling.fine_fps": "fast"}, {"sampling.fine_fps": 0.1}, {"beats.unit": "scene"},
+                {"llm.max_frames_per_call": 2.5}, {"pose.enabled": "yes"}):
+        with pytest.raises(ui.UiError):
+            ws.configure(bad)
+    assert path.read_text(encoding="utf-8") == text
+    ws.job.running = lambda: True
+    with pytest.raises(ui.UiError, match="有工作在執行"):
+        ws.configure({"sampling.fine_fps": 2})
+    assert configedit.set_value("a:\n  b: 'x' # c\nd:\n  b: 1\n", "d", "b", 2) == "a:\n  b: 'x' # c\nd:\n  b: 2\n"
