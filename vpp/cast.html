@@ -27,7 +27,7 @@ h2:first-child{margin-top:0}
 .look{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 10px;margin-top:6px}
 .look label{display:flex;align-items:center;gap:6px;font-size:12px;color:#8a909a}
 .look label span{white-space:nowrap;min-width:5.5em}
-.look input{flex:1;min-width:0}
+.look input,.look select{flex:1;min-width:0}
 .item.now{background:#26221a}
 .item input[type=text]{flex:1;min-width:160px}
 .badge{font:700 18px ui-monospace,monospace;color:#15171a;background:#ffb020;border-radius:6px;min-width:30px;text-align:center;padding:2px 6px}
@@ -448,7 +448,15 @@ function lookRow(c) {
   c.look = c.look || {};
   const row = el("div", { className: "look" });
   for (const [key, name] of Object.entries(DATA.look)) {
-    const input = el("input", { type: "text", value: c.look[key] || "", placeholder: key === "extras" ? "沒有就留空" : "沒有穿、看不到也可以寫" });
+    const options = (DATA.choices || {})[key];
+    let input;
+    if (options) {   // a choice; the empty one stands for "cannot be told" and is not saved
+      input = el("select");
+      for (const o of ["", ...options]) input.append(el("option", { value: o, textContent: o || "看不出來" }));
+      input.value = options.includes(c.look[key]) ? c.look[key] : "";
+    } else {
+      input = el("input", { type: "text", value: c.look[key] || "", placeholder: key === "extras" ? "沒有就留空" : "沒有穿、看不到也可以寫" });
+    }
     input.oninput = () => { c.look[key] = input.value; changed(false); };
     row.append(el("label", {}, el("span", { textContent: name }), input));
   }

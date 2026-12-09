@@ -30,7 +30,16 @@ class _Lenient(BaseModel):
 DETAILS = {"face": "表情", "limbs": "手腳", "skin": "肌肉與皮膚", "outfit": "服裝"}
 _NOTHING = {"", UNSEEN, "同登記", "unknown", "無", "沒有"}
 # What a character wears and looks like, field by field; the names the review page and the prompts show.
-LOOK = {"top": "上身", "bottom": "下身", "feet": "鞋襪", "extras": "配件與手持物", "hair": "頭髮", "build": "體型與膚色"}
+LOOK = {"gender": "性別", "top": "上身", "bottom": "下身", "feet": "鞋襪", "extras": "配件與手持物", "hair": "頭髮", "build": "體型與膚色"}
+# Asked as a choice, and how the person looks, not who they are. Unseen is the way out, and is not kept.
+GENDERS = ("男性", "女性")
+CHOICES = {"gender": GENDERS}
+
+
+def clean_look(look: Optional[dict]) -> dict:
+    """The fields of a look that say something: known keys, no blanks, a choice only when it is one of its options."""
+    found = {k: str(v).strip() for k, v in (look or {}).items() if k in LOOK and str(v).strip()}
+    return {k: v for k, v in found.items() if k not in CHOICES or v in CHOICES[k]}
 
 
 def look_text(look: Optional[dict]) -> str:
