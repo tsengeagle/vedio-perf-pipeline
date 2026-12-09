@@ -17,7 +17,7 @@ from . import audio, cards, cast, gates, golden, humanreview, llm, media, pipeli
 from .config import load_config
 from .parsing import ParseError, extract_json
 from .annotate import build_page
-from . import corrections, reviewpage
+from . import comfy, corrections, reviewpage
 from .sheet import build_sheet
 
 
@@ -362,6 +362,7 @@ def _parser() -> argparse.ArgumentParser:
         ("narrative", "write the performance narrative of a finished run"),
         ("review", "model review for spatial/temporal contradictions (feeds G4 and G5)"),
         ("text", "cards, narrative and review of a finished run, then the gates; exit 0 only if the DoD is met"),
+        ("generate", "hand each card of a run to ComfyUI and keep the pictures or videos it makes"),
     ):
         c = sub.add_parser(name, help=text)
         c.add_argument("run_dir")
@@ -437,6 +438,14 @@ def main(argv: list[str] | None = None) -> int:
             freed = pipeline.clean(Path(args.run_dir))
             print(f"freed {freed / 1e6:.1f} MB in {args.run_dir}")
             return 0
+        if args.cmd == "generate":
+            try:
+                made = comfy.generate(Path(args.run_dir), load_config(args.config).comfyui)
+            except comfy.ComfyError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            print(f"ComfyUI: {made['made']} of {made['cards']} cards made ({Path(args.run_dir) / comfy.FOLDER})")
+            return 0 if not made["failed"] else 2
         if args.cmd == "text":
             # The stages that only read the observation, one after the other; each keeps what it finished.
             run_dir, cfg = Path(args.run_dir), load_config(args.config)

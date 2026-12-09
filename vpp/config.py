@@ -14,7 +14,7 @@ PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 # Fields that do not change what the model is asked or what it sees.
 # The card stage is keyed separately, so changing it never invalidates observations.
 _FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True, "beats": True,
-                        "cast": True, "observe": True, "pose": True}
+                        "cast": True, "observe": True, "pose": True, "comfyui": True}
 
 
 class _Strict(BaseModel):
@@ -132,6 +132,22 @@ class PoseConfig(_Strict):
     joint: float = Field(0.5, gt=0, lt=1)
 
 
+class ComfyConfig(_Strict):
+    # After the cards: hand each one to a ComfyUI server, which makes a picture or a video from it.
+    api_base: str = "http://127.0.0.1:8188"
+    # A workflow exported from ComfyUI in API format, with {{prompt}} where the positive prompt goes.
+    # Which model it uses and whether it makes a still or a video is all in that file. See the README.
+    workflow: Optional[str] = None
+    # Width of what is made; the height follows the card's aspect ratio. Both are rounded to multiples of 16.
+    width: int = Field(832, ge=64)
+    # Frames a second of the video model, for {{frames}}.
+    fps: float = Field(16.0, gt=0)
+    # Card n is made with seed + n: the same card comes out the same until this is changed.
+    seed: int = Field(0, ge=0)
+    # How long one card may take before it is given up, in seconds.
+    timeout: float = Field(3600, gt=0)
+
+
 class PipelineConfig(_Strict):
     llm: LLMConfig
     prompt_mode: PromptMode
@@ -143,6 +159,7 @@ class PipelineConfig(_Strict):
     cast: CastConfig = CastConfig()
     observe: ObserveConfig = ObserveConfig()
     pose: PoseConfig = PoseConfig()
+    comfyui: ComfyConfig = ComfyConfig()
 
 
 def load_config(path: str | Path) -> PipelineConfig:

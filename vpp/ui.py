@@ -24,7 +24,7 @@ from urllib.request import url2pathname
 
 import yaml
 
-from . import cast, castpage, configedit, corrections, golden, humanreview, media, reader, store
+from . import cast, castpage, comfy, configedit, corrections, golden, humanreview, media, reader, store
 from .annotate import build_page
 from .config import load_config
 
@@ -278,6 +278,13 @@ class Workspace:
                              "corrected": used and used["corrected"], "uncorrected": used and used["uncorrected"],
                              # The description review was changed since: what was written is of the earlier verdicts.
                              "reviewed_since": fresh and self._review_digest(entry, observed) not in (None, used and used["digest"])}
+            made = (_read(run / comfy.FILE) or {}).get("cards")
+            if made is not None:
+                state["generated"] = {"made": sum(c["status"] == comfy.OK for c in made), "cards": len(made),
+                                      "failed": next((c["detail"] for c in made if c["status"] != comfy.OK), ""),
+                                      # Cards written again since: what was made is of the earlier cards.
+                                      "stale": _mtime(run / comfy.FILE) < max((_mtime(p) for p in (run / "cards").glob("card_*.json")), default=0)}
+                out["times"]["generated"] = _mtime(run / comfy.FILE) or None
             worked += [_mtime(p) for p in run.iterdir()]
         out["times"] = {**out["times"], "annotation": worked[0] or None, "score": worked[1] or None}
         out["worked"] = max(worked) or None  # when it was last worked on, for the order of the list
@@ -297,7 +304,7 @@ class Workspace:
             cfg = load_config(self.config)
             config = {"path": str(self.config), "model": cfg.llm.model, "scene_threshold": cfg.sampling.scene_threshold,
                       "per_person": cfg.observe.per_person, "unit": cfg.beats.unit, "error": None,
-                      "fine_fps": cfg.sampling.fine_fps, "pose": cfg.pose.enabled, "fields": configedit.fields(cfg)}
+                      "comfyui": cfg.comfyui.workflow, "fine_fps": cfg.sampling.fine_fps, "pose": cfg.pose.enabled, "fields": configedit.fields(cfg)}
         except (OSError, ValueError) as exc:
             config = {"path": str(self.config), "error": str(exc).splitlines()[0]}
         return {"config": config, "golden": str(self.golden), "job": self.job.state(),
@@ -346,6 +353,14 @@ class Workspace:
         if self.reviews(entry).is_file():
             args += ["--reviews", str(self.reviews(entry))]
         self.job.start("text", vid, args, self.root)
+
+    def generate(self, vid: str) -> None:
+        """Hand the cards of the run to ComfyUI."""
+        entry = self.entry(vid)
+        run = self.run_dir(entry)
+        if run is None or not list((run / "cards").glob("card_*.json")):
+            raise UiError("還沒有生成卡；先做「生成卡與短文」")
+        self.job.start("generate", vid, ["generate", str(run), "--config", str(self.config)], self.root)
 
     def score_args(self, entry: dict) -> list[str]:
         run = self.run_dir(entry)
@@ -608,6 +623,8 @@ def make_handler(ws: Workspace) -> type[BaseHTTPRequestHandler]:
                     ws.rescan(data.get("id", ""))
                 elif url.path == "/api/text":
                     ws.text(data.get("id", ""))
+                elif url.path == "/api/generate":
+                    ws.generate(data.get("id", ""))
                 elif url.path == "/api/score":
                     ws.score(data.get("id", ""))
                 elif url.path == "/api/doctor":
