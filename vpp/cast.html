@@ -312,6 +312,7 @@ function problems() {
 function toJson() {
   return JSON.stringify({
     video: DATA.name,
+    looked: !!DATA.look,   // the clothing fields were on this page: saving it confirms them
     characters: state.characters.map((c) => ({ id: c.id, desc: c.desc.trim(), minor: !!c.minor, frame: c.frame || null, origin: c.origin || [],
       look: Object.fromEntries(Object.entries(c.look || {}).map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v)) })),
     shots: state.shots.map((s) => ({ shot: s.shot, present: s.present.map((p) => ({ id: p.id, position: p.position.trim() })) })),

@@ -189,6 +189,7 @@ def test_clothing_is_asked_per_character_shown_for_review_and_told_to_the_observ
     page = (run_dir / "cast_review.html").read_text(encoding="utf-8")
     assert '"bottom": "沒有穿"' in page and '"上身"' in page
     save_review(run_dir, {
+        "looked": True,
         "characters": [{"id": "A", "desc": "old", "origin": ["A"], "look": {"top": "robe", "bottom": " "}},
                        {"id": "B", "desc": "young", "origin": ["B"]}],   # B: saved without it, goes on with the model's
         "shots": [{"shot": n, "present": [{"id": "A", "position": "左"}, {"id": "B", "position": "右"}]} for n in (1, 2, 3)],
@@ -236,9 +237,29 @@ def test_clothing_is_asked_about_the_person_cut_out_of_the_frame_where_a_box_was
     run_dir = pending.value.target.parent
     frame = next(iter(load(run_dir, "cast.json")["shots"][0]["frames"]))
     save_review(run_dir, {
+        "looked": True,
         "characters": [{"id": "A", "desc": "old"}],
         "shots": [{"shot": n, "present": [{"id": "A", "position": "左"}]} for n in (1, 2, 3)],
         "boxes": [{"frame": frame, "box": [0.1, 0.1, 0.5, 0.9], "id": "A", "added": True}]})
     go(three_shots, cfg, tmp_path)
     asked = [r for r in server.requests if r["kind"] == "look"][-1]
     assert "從畫面中把他裁出來" in asked["user_text"] and (run_dir / "cast" / "looks" / "A.jpg").is_file()
+
+
+@needs_ffmpeg
+def test_clothing_described_after_the_review_was_saved_waits_for_the_person_before_observing(three_shots, server, tmp_path):  # noqa: F811
+    scan = {"scan": True, "boxes": False, "frames_per_shot": 1}
+    with pytest.raises(cast.ReviewPending) as pending:
+        go(three_shots, make_cfg(server, cast=scan), tmp_path)
+    run_dir = pending.value.target.parent
+    review = {"characters": [{"id": "A", "desc": "old"}], "shots": [{"shot": n, "present": [{"id": "A", "position": "左"}]} for n in (1, 2, 3)]}
+    save_review(run_dir, review)
+    go(three_shots, make_cfg(server, cast=scan), tmp_path)
+    observed = len([r for r in server.requests if r["kind"] == "observe"])
+    with pytest.raises(cast.ReviewPending):   # the switch is turned on: the model's words are shown first
+        go(three_shots, make_cfg(server, cast={**scan, "look": True}), tmp_path)
+    assert (run_dir / cast.PENDING_FILE).is_file() and '"top": "red shirt"' in (run_dir / "cast_review.html").read_text(encoding="utf-8")
+    assert len([r for r in server.requests if r["kind"] == "observe"]) == observed
+    save_review(run_dir, {**review, "looked": True})   # saved from the page that showed them, even with nothing changed
+    _, health = go(three_shots, make_cfg(server, cast={**scan, "look": True}), tmp_path)
+    assert health["complete"] and not (run_dir / cast.PENDING_FILE).exists()
