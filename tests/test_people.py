@@ -177,6 +177,19 @@ def test_details_of_a_stretch_are_gathered_per_person_in_time_order_without_repe
     assert people.details_text(found) == ["A 的表情：皺眉 → 笑", "A 的手腳：雙手抱胸", "A 的服裝：脫掉外套"]
 
 
+def test_gender_is_kept_only_as_one_of_its_choices():
+    assert people.clean_look({"gender": "看不出來", "top": " robe ", "feet": " ", "age": "30"}) == {"top": "robe"}
+    assert people.clean_look({"gender": "男"}) == {} and people.clean_look(None) == {}
+    look = people.clean_look({"gender": "女性", "top": "robe"})
+    assert people.look_text(look) == "性別：女性；上身：robe"
+    scanned = {"shots": [{"shot": 1, "frames": {"C0011": 1.0}}], "characters": []}
+    review = {"characters": [{"id": "A", "desc": "old", "minor": False, "frame": None, "look": {"gender": "男性", "hair": "灰白"}},
+                             {"id": "B", "desc": "young", "minor": False, "frame": None, "look": {"gender": "不確定"}}],
+              "shots": [{"shot": 1, "present": [{"id": "A", "position": "左"}]}]}
+    reviewed = cast.apply_review(scanned, review)["characters"]
+    assert reviewed[0]["look"] == {"gender": "男性", "hair": "灰白"} and "look" not in reviewed[1]
+
+
 @needs_ffmpeg
 def test_clothing_is_asked_per_character_shown_for_review_and_told_to_the_observation(three_shots, server, tmp_path):  # noqa: F811
     cfg = make_cfg(server, cast={"scan": True, "boxes": False, "frames_per_shot": 1, "look": True},
@@ -188,6 +201,10 @@ def test_clothing_is_asked_per_character_shown_for_review_and_told_to_the_observ
     assert len(looks) == 2 and looks[0]["images"] == 1 and "要記錄的人：red shirt" in looks[0]["user_text"]
     page = (run_dir / "cast_review.html").read_text(encoding="utf-8")
     assert '"bottom": "沒有穿"' in page and '"上身"' in page
+    # Gender is one of the fields, picked from a list; "cannot be told" (B here) is not kept.
+    assert '"gender": "女性"' in page and '"choices": {"gender": ["男性", "女性"]}' in page and "看不出來" not in page.split('"characters"')[1].split('"present"')[0]
+    schema = looks[0]["body"]["response_format"]["json_schema"]["schema"]["properties"]["gender"]
+    assert schema["enum"] == ["男性", "女性", "看不出來"] and "- gender：" in looks[0]["user_text"]
     save_review(run_dir, {
         "looked": True,
         "characters": [{"id": "A", "desc": "old", "origin": ["A"], "look": {"top": "robe", "bottom": " "}},

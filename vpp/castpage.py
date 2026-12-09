@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import store
-from .cast import LABELS, LOOK, REVIEW_FILE
+from .cast import CHOICES, LABELS, LOOK, REVIEW_FILE
 
 _TEMPLATE = Path(__file__).with_name("cast.html")
 PAGE = "cast_review.html"
@@ -68,6 +68,8 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
         "labels": LABELS,
         # The clothing fields are offered once the model was asked for them, or a saved review has them.
         "look": LOOK if looks or any(c["look"] for c in characters) else None,
+        # Fields answered by picking one; left empty when it cannot be told.
+        "choices": {key: list(options) for key, options in CHOICES.items()},
         "saved": review is not None,
         "boxed": boxes is not None,
         "posed": any("joints" in b for found in (boxes or {}).values() for b in found),

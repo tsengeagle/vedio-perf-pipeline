@@ -16,7 +16,7 @@ from typing import Callable, Literal, Optional
 from pydantic import BaseModel, ConfigDict, conlist, create_model
 
 from . import llm, media, store
-from .people import LOOK, look_text  # noqa: F401
+from .people import CHOICES, LOOK, UNSEEN, clean_look, look_text  # noqa: F401
 from .phases import similarity
 
 LABELS = "ABCDEFGH"
@@ -211,11 +211,12 @@ def _cut_out(image: Path, box: list[float], target: Path) -> Path:
 
 def describe(run_dir: Path, cfg, prompt: tuple[str, str], scanned: dict, ask_json: Callable, log: Callable[[str], None],
              backoff: float) -> tuple[dict, dict]:
-    """What each leading character wears and looks like, from the frame the scan saw them best in:
+    """What each leading character wears and looks like (gender included, as a choice), from the frame the scan saw them best in:
     {label: {field: text}}. One call per character, kept in cast/looks.json while the question stays the same."""
     stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
     system, rules = prompt
-    model = create_model("Look", __base__=_Lenient, **{key: (str, ...) for key in LOOK})
+    model = create_model("Look", __base__=_Lenient, **{
+        key: (Literal[(*CHOICES[key], UNSEEN)] if key in CHOICES else str, ...) for key in LOOK})  # type: ignore[misc]
     cache = run_dir / "cast" / "looks.json"
     kept = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else {}
     looks, changed = {}, False
@@ -247,8 +248,7 @@ def describe(run_dir: Path, cfg, prompt: tuple[str, str], scanned: dict, ask_jso
             for name in ("prompt_tokens", "completion_tokens"):
                 stats[name] += answer["usage"][name]
             record = {"key": key, "status": answer["status"], "detail": answer["detail"], "raw": answer["raw"],
-                      "look": {k: v.strip() for k, v in answer["value"].model_dump().items() if k in LOOK and v.strip()}
-                      if answer["status"] == llm.OK else {}}
+                      "look": clean_look(answer["value"].model_dump()) if answer["status"] == llm.OK else {}}
             kept[c["id"]] = record
             changed = True
         if record["look"]:
@@ -394,7 +394,7 @@ def apply_review(scanned: dict, review: dict) -> dict:
     for c in sorted(review["characters"], key=lambda c: c["id"]):
         first = next((s["shot"] for s in shots if any(p["id"] == c["id"] for p in s["present"])), None)
         frame = c["frame"] if c["frame"] in times else None
-        look = {k: v.strip() for k, v in (c.get("look") or {}).items() if k in LOOK and v.strip()}
+        look = clean_look(c.get("look"))
         characters.append({"id": c["id"], "desc": c["desc"].strip(), "first_shot": first, "frame": frame,
                            "time": times.get(frame), "minor": c["minor"], **({"look": look} if look else {})})
     result = {"source": "human", "characters": characters, "shots": shots}

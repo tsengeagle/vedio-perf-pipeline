@@ -56,7 +56,7 @@ def default_behaviour(req):
         evidence = re.search(r"- (F\d{4})", req["user_text"]).group(1)
         return reply(json.dumps(good_card(evidence)))
     if req["kind"] == "look":
-        return reply(json.dumps({"top": "red shirt", "bottom": "沒有穿", "feet": "看不到", "extras": "", "hair": "short", "build": "slim"}))
+        return reply(json.dumps({"gender": "女性" if "red shirt" in req["user_text"] else "看不出來", "top": "red shirt", "bottom": "沒有穿", "feet": "看不到", "extras": "", "hair": "short", "build": "slim"}))
     ids = req["frame_ids"]
     if req["kind"] == "cast":
         first = "還沒有已知的角色" in req["user_text"]

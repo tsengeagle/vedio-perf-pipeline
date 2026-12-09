@@ -101,7 +101,7 @@ class CastConfig(_Strict):
     # Before observing, go through the video shot by shot and settle who is who. Later stages are then
     # told who is in each shot. One model call per shot.
     scan: bool = True
-    # After the scan, one more call per character: what they wear and look like, field by field (top, bottom,
+    # After the scan, one more call per character: what they wear and look like, field by field (gender, top, bottom,
     # feet, extras, hair, build). Shown on the review page to be corrected, and told to the observation.
     look: bool = False
     # Frames shown per shot; never more than llm.max_frames_per_call.
