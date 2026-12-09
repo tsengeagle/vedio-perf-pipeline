@@ -14,7 +14,7 @@ PromptMode = Literal["MODE_CLOUD_SFW", "MODE_LOCAL_RAW"]
 # Fields that do not change what the model is asked or what it sees.
 # The card stage is keyed separately, so changing it never invalidates observations.
 _FINGERPRINT_EXCLUDE = {"llm": {"api_key", "timeout", "max_retries"}, "cards": True, "review": True, "beats": True,
-                        "cast": True, "observe": True}
+                        "cast": True, "observe": True, "pose": True}
 
 
 class _Strict(BaseModel):
@@ -120,6 +120,18 @@ class ObserveConfig(_Strict):
     per_person: bool = False
 
 
+class PoseConfig(_Strict):
+    # Beside the cast scan, measure everyone's joints several times a second with a pose model (RTMO, on the
+    # CPU). The cast review page draws them on the frames; the observation is told what was measured.
+    # Needs `pip install -e ".[pose]"` and the model file; without them the run says so and goes on without.
+    enabled: bool = False
+    model: str = "~/.vpp/models/rtmo-s/end2end.onnx"
+    fps: float = Field(4.0, gt=0)
+    # How sure the model must be of a person, and of a joint, for it to be used.
+    person: float = Field(0.45, gt=0, lt=1)
+    joint: float = Field(0.5, gt=0, lt=1)
+
+
 class PipelineConfig(_Strict):
     llm: LLMConfig
     prompt_mode: PromptMode
@@ -130,6 +142,7 @@ class PipelineConfig(_Strict):
     beats: BeatsConfig = BeatsConfig()
     cast: CastConfig = CastConfig()
     observe: ObserveConfig = ObserveConfig()
+    pose: PoseConfig = PoseConfig()
 
 
 def load_config(path: str | Path) -> PipelineConfig:

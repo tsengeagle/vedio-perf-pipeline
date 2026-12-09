@@ -31,6 +31,13 @@ audio:
 #   review: false
 #   boxes: true           # 覆核頁上畫出模型認為每個角色所在的方框
 
+# 姿態偵測：角色掃描時順便用姿態模型（RTMO，只用 CPU）量每個人的關節位置。角色覆核頁會把骨架畫在方框裡，
+# 觀察時把量到的事實（手在不在臉旁、有沒有舉手、人有沒有移動）交給模型。需要 pip install -e ".[pose]" 和模型檔（見 README）
+# pose:
+#   enabled: true
+#   model: "~/.vpp/models/rtmo-s/end2end.onnx"
+#   fps: 4
+
 # 生成卡是純文字階段；想用不同的（例如較強的文字）模型時再啟用
 # cards:
 #   llm:

@@ -63,6 +63,7 @@ def build(video: Path, duration: float, run_dir: Path, scanned: dict, review: Op
         "labels": LABELS,
         "saved": review is not None,
         "boxed": boxes is not None,
+        "posed": any("joints" in b for found in (boxes or {}).values() for b in found),
         "shots": shots,
         "characters": characters,
         "present": present,

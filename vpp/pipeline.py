@@ -10,7 +10,7 @@ from typing import Callable, Optional
 
 from pydantic import ValidationError
 
-from . import audio, cast, castpage, llm, people, media, phases, report, store
+from . import audio, cast, castpage, llm, people, media, phases, pose, report, store
 from .assemble import merge_beats, merge_cuts, resolve_observation
 from .config import PipelineConfig, fingerprint
 from .keyframes import index_frames
@@ -330,6 +330,7 @@ def _plan(video, info, cfg, prompts, run_dir: Path, stats: dict, log, backoff, c
 def _user_text(
     segment: Segment, frames: dict[str, float], cuts, characters: list[dict], previous: str,
     timeline, sounds, audio_status: str, present: Optional[list[dict]] = None, settled: bool = False,
+    measured: Optional[Callable[[float, float], list[str]]] = None,
 ) -> str:
     """`settled` means the cast came from the cast scan and may not grow; `present` is who that scan
     found in this segment's shot (None when it could not tell)."""
@@ -360,6 +361,9 @@ def _user_text(
         spare = next_label(characters)
         rule = "同一個人沿用同一個代號" + (f"；畫面中的人不符合其中任何一位時，使用新的代號 {spare}" if spare else "")
         lines += ["", f"### 已知角色（{rule}）"] + [f"- {c['id']}：{c['desc']}" for c in characters]
+    told = measured(iv.start, iv.end) if measured else []
+    if told:
+        lines += ["", pose.HEADER] + told
     if previous:
         lines += ["", "### 前一區間結束時的狀態", previous]
     fmt = lambda entries: [f"[{e['start']:.2f}s - {e['end']:.2f}s] {e['text']}" for e in entries]  # noqa: E731
@@ -422,6 +426,7 @@ def run(
     characters: list[dict] = []
     previous = setting = ""
     scanned, cast_stats = None, None
+    measured: dict = {}   # what the pose model measured of each named person, per shot
     if cfg.cast.scan:
         scanned, cast_stats = cast.scan(
             video, run_dir, cfg.llm, prompts["cast"], shot_spans(info.duration, detected or []),
@@ -430,31 +435,50 @@ def run(
         stats["llm_calls"] += cast_stats["calls"]
         for key in ("prompt_tokens", "completion_tokens"):
             stats[key] += cast_stats[key]
+        boxes, joints = None, None
+        if cfg.pose.enabled:
+            try:
+                joints = pose.detect(video, run_dir, cfg.pose, scanned["shots"], (info.width, info.height), log)
+            except pose.PoseUnavailable as exc:
+                log(f"[pose] skipped: {exc}")
         if cfg.cast.review:
             review = cast.read_review(run_dir / cast.REVIEW_FILE)
-            boxes = None
             if cfg.cast.boxes:
                 boxes, box_stats = cast.locate(run_dir, cfg.llm, prompts["locate"], scanned, ask_json, log, backoff)
                 stats["llm_calls"] += box_stats["calls"]
                 for key in ("prompt_tokens", "completion_tokens"):
                     stats[key] += box_stats[key]
-            page = castpage.build(video, info.duration, run_dir, scanned, review, boxes)
+            shown = review
+            if joints is not None:
+                boxes = pose.page_boxes(joints, boxes, review)
+                shown = pose.carry_review(review, boxes) if review else None
+            page = castpage.build(video, info.duration, run_dir, scanned, shown, boxes)
             if review is None:
                 log(f"[cast] waiting for review: {page}")
                 raise cast.ReviewPending(page, run_dir / cast.REVIEW_FILE)
             scanned = cast.apply_review(scanned, review)
+        if joints is not None:
+            # Names come from the boxes a person confirmed; without a review, from the model's own.
+            named = [b for b in scanned.get("boxes") or [] if not b["wrong"]] if scanned["source"] == "human" else \
+                [{"frame": fid, **b} for fid, found in (boxes or {}).items() for b in found]
+            measured = pose.identify(joints, named)
         characters = cast.leads(scanned["characters"])
     settled = bool(characters) and scanned is not None
     # Segments are told the cast, so a segment answered under another cast (the review was changed) is asked again.
     # Where the reviewer confirmed each person to be; told to the per-person observation, so part of what was told.
     places = cast.confirmed_places(scanned) if settled and cfg.observe.per_person else {}
     told = hashlib.sha256(json.dumps(
-        [characters, [s["present"] for s in scanned["shots"]]] + ([places] if places else []), sort_keys=True).encode("utf-8")).hexdigest()[:12] if settled else None
+        [characters, [s["present"] for s in scanned["shots"]]] + ([places] if places else [])
+        + ([measured] if any(measured.values()) else []), sort_keys=True).encode("utf-8")).hexdigest()[:12] if settled else None
 
     def shot_at(start: float) -> Optional[dict]:
         if not settled:
             return None
         return next((s for s in scanned["shots"] if s["start"] - 1e-6 <= start < s["end"] - 1e-6), None)
+
+    def measured_in(start: float, end: float) -> list[str]:
+        shot = shot_at(start)
+        return pose.lines(measured, shot["shot"], start, end, cfg.pose.joint) if shot and measured else []
 
     def present_in(start: float) -> Optional[list[dict]]:
         shot = shot_at(start)
@@ -472,11 +496,11 @@ def run(
             frames = {fid: segment.frames[fid] for fid in paths}
             make_text = lambda part, prev: _user_text(  # noqa: E731
                 segment, part, detected, characters, prev, timeline, sounds, audio_status,
-                present_in(segment.interval.start), settled)
+                present_in(segment.interval.start), settled, measured_in)
             call_started = time.perf_counter()  # monotonic() ticks every ~16 ms on Windows
             here = [p for p in present_in(iv.start) or [] if p["id"] in {c["id"] for c in characters}]
             if cfg.observe.per_person and here and frames:
-                header = _user_text(segment, frames, detected, [], previous, timeline, sounds, audio_status)
+                header = _user_text(segment, frames, detected, [], previous, timeline, sounds, audio_status, measured=measured_in)
                 answer = people.observe(cfg.llm, prompts["people"], header, frames, _labels(frames, paths), here,
                                         characters, ask_json, backoff, places.get(shot_at(iv.start)["shot"]))
             else:

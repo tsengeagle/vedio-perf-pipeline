@@ -43,6 +43,8 @@ h2:first-child{margin-top:0}
 .frames .box.fixed{border-width:3px}
 .frames .box.wrong{border-style:dashed;border-color:#9aa0aa!important;opacity:.6}
 body.nobox .frames .box{display:none}
+.frames .bones{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+body.nobox .frames .bones{display:none}
 .frames figcaption{font:12px ui-monospace,monospace;color:#a0a6b0;text-align:center}
 img.face{height:64px;border-radius:4px;cursor:pointer}
 .said{color:#a0a6b0;font-size:13px;flex-basis:100%;margin-left:4px}
@@ -83,6 +85,7 @@ code{font:13px ui-monospace,monospace;word-break:break-all}
     <div class="row"><button id="addChar">新增角色</button></div>
 
     <h2>鏡頭（<span id="shotCount"></span>）</h2>
+    <p class="hint" id="poseHint" hidden>方框裡的線條是姿態模型量到的骨架，白點是手腕。骨架跟著方框的代號走：方框認錯人就點代號改掉，之後交給觀察的「誰的手在哪裡、誰有沒有移動」才會掛在對的人身上。沒有骨架的方框是視覺模型自己標的，姿態模型沒有量到這個人。</p>
     <p class="hint" id="boxHint"><label><input type="checkbox" id="showBoxes" checked> 顯示方框</label>　方框是模型另外逐張影格標出的角色位置，顏色與代號跟著上面的角色，灰色的「?」是模型認不出是誰的人；它和下面列出的在場名單是分開問的，兩者不一致的鏡頭請特別留意。<b>框錯了就點框左上角的代號</b>：每點一下換成下一個角色，最後是 ✕（框到的不是人，或框的位置不對）；再點一下回到模型原本的答案。</p>
     <p class="hint"><b>模型漏掉的人可以自己框</b>：在影格上按住滑鼠拖出方框（雙線框），他會自動加進這個鏡頭的在場名單。點框左上角的代號換人，最後是 ✕，再點一下就刪除這個框。背景裡又小又暗的人最容易被漏掉。</p>
     <div id="shots"></div>
@@ -433,6 +436,19 @@ function renderChars() {
         btn("刪除", "", () => removeChar(c)))));
   }
 }
+// The joints a pose model measured, drawn over the frame in the colour of whoever the box is said to be.
+const SVG = "http://www.w3.org/2000/svg";
+const BONES = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]];
+function drawBones(svg, joints, color) {
+  const ok = (j) => joints[j] && joints[j][2] >= (DATA.joint || 0.5);
+  const add = (name, attrs) => { const n = document.createElementNS(SVG, name); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.append(n); };
+  for (const [a, b] of BONES) {
+    if (ok(a) && ok(b)) add("line", { x1: 1000 * joints[a][0], y1: 1000 * joints[a][1], x2: 1000 * joints[b][0], y2: 1000 * joints[b][1], stroke: color, "stroke-width": 2.5, "vector-effect": "non-scaling-stroke" });
+  }
+  // The wrists are what the observation is told about: they stand out.
+  for (const j of [9, 10]) if (ok(j)) add("circle", { cx: 1000 * joints[j][0], cy: 1000 * joints[j][1], r: 9, fill: "#fff", stroke: "#000", "stroke-width": 1, "vector-effect": "non-scaling-stroke" });
+}
+
 function renderShots() {
   const box = $("shots");
   box.replaceChildren();
@@ -443,9 +459,14 @@ function renderShots() {
     const strip = el("div", { className: "frames" });
     for (const f of info.frames) {
       const pic = el("div", { className: "pic" }, el("img", { src: viaUi(f.src), loading: "lazy", alt: f.id }));
+      const bones = document.createElementNS(SVG, "svg");
+      bones.setAttribute("viewBox", "0 0 1000 1000");
+      bones.setAttribute("preserveAspectRatio", "none");
+      bones.setAttribute("class", "bones");
       f.boxes.forEach((b, k) => {
         const owner = boxOwner(f, k);
         const color = owner.id ? COLORS[LABELS.indexOf(owner.id) % COLORS.length] : "#9aa0aa";
+        if (b.joints && !owner.wrong) drawBones(bones, b.joints, color);
         const [x1, y1, x2, y2] = b.box.map((n) => 100 * n);
         const tag = el("span", { textContent: owner.wrong ? "✕" : owner.id || "?", style: `background:${color}`,
           title: "點一下修正：換成別的角色，或標成 ✕（這個框是錯的）" });
@@ -461,6 +482,7 @@ function renderShots() {
         pic.append(el("div", { className: "box added" + (off ? " wrong" : ""),
           style: `left:${100 * b.box[0]}%;top:${100 * b.box[1]}%;width:${100 * (b.box[2] - b.box[0])}%;height:${100 * (b.box[3] - b.box[1])}%;border-color:${color}` }, tag));
       }
+      if (bones.childNodes.length) pic.append(bones);
       pic.onmousedown = (e) => startDrawing(e, pic, f, s);
       strip.append(el("figure", { onclick: () => { if (dragged) { dragged = false; return; } seek(f.time); }, title: "點一下讓影片停在這裡；按住拖曳可以框出模型漏掉的人" },
         pic, el("figcaption", { textContent: fmt(f.time) + " s" })));
@@ -521,6 +543,7 @@ $("reset").onclick = () => {
   render();
 };
 $("boxHint").hidden = !DATA.boxed;
+$("poseHint").hidden = !DATA.posed;
 $("showBoxes").onchange = () => document.body.classList.toggle("nobox", !$("showBoxes").checked);
 saveHint();
 if (window.showSaveFilePicker) handles("readonly", (store) => store.get(DATA.target)).then((kept) => {
