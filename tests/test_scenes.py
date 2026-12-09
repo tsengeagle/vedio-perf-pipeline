@@ -119,3 +119,15 @@ def test_beats_a_person_marked_are_the_beats_also_through_a_cut(three_shots, ser
     # An edge right beside a cut makes no sliver of a request.
     again, _ = go(three_shots, cfg, tmp_path / "b", beats=[(0.0, 2.2)])
     assert all(r["end"] - r["start"] >= 0.5 for r in (load(again, f"segments/{p.name}") for p in sorted((again / "segments").glob("s*.json"))))
+
+
+def test_the_threshold_of_one_run_can_be_given_on_the_command_line(three_shots, server, tmp_path, capsys):
+    import yaml
+    from vpp.cli import main
+    cfg = make_cfg(server)
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(cfg.model_dump(mode="json")), encoding="utf-8")
+    assert main(["run", str(three_shots), "--config", str(path), "--out", str(tmp_path / "o"), "--scene-threshold", "0.07"]) in (0, 2)
+    run_dir = next((tmp_path / "o").glob("run-*"))
+    assert load(run_dir, "shots.json")["threshold"] == 0.07 and "0.07" in load(run_dir, "observation.json")["shots_source"]
+    assert main(["run", str(three_shots), "--config", str(path), "--out", str(tmp_path / "o"), "--scene-threshold", "7"]) == 1

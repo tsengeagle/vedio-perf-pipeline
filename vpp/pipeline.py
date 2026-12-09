@@ -580,7 +580,10 @@ def run(
                 kf["file"] = None
                 failed += 1
 
+    measured_any = settled and any(measured.values())
     observation = {
+        # What the pose model measured, for the person who reviews the descriptions; absent when nothing was.
+        **({"pose": pose.for_review(measured, scanned["shots"], beats, cfg.pose.joint)} if measured_any else {}),
         "video": video.stem, "characters": characters, "setting": setting, "shots": shots,
         "shots_source": "標註（人工確認，與偵測結果不同）" if confirmed is not None else "model" if detected is None
         else f"ffmpeg scene score > {cfg.sampling.scene_threshold:g}" + ("，經人工確認" if by_person else ""),

@@ -313,6 +313,10 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
 def _run_one(video: Path, cfg, out, args) -> int:
     try:
+        if getattr(args, "scene_threshold", None):
+            # This video's own threshold: what suits one film cuts another to pieces.
+            cfg = cfg.model_copy(update={"sampling": cfg.sampling.model_copy(update={"scene_threshold": args.scene_threshold})})
+            type(cfg).model_validate(cfg.model_dump())
         cuts = None
         if getattr(args, "cuts_from", None):
             cuts = golden.load_annotation(Path(args.cuts_from)).shots
@@ -352,6 +356,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--config", default="config.yaml")
     r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
     r.add_argument("--cards", action="store_true", help="also generate cards when every segment succeeded")
+    r.add_argument("--scene-threshold", type=float, default=None, help="cut detection threshold for this run, "
+                   "instead of sampling.scene_threshold of the config")
     r.add_argument("--beats-from", default=None, help="an annotation file: describe the beats marked in it instead of "
                    "letting the model cut the beats; they may run through cuts (one video only)")
     r.add_argument("--cuts-from", default=None, help="an annotation file: use the cuts confirmed in it instead of "

@@ -124,6 +124,7 @@ def score(pred: dict, gold: dict) -> dict:
     hit_p = {pi for pi, _ in matched}
     hit_g = {gi for _, gi in matched}
     gold_of = dict(matched)
+    posed = pred.get("pose") or {}
 
     def pair(pi: int) -> dict:
         """What the reviewer judges: one description of the run, beside the annotated beat it was matched to, if any.
@@ -140,6 +141,10 @@ def score(pred: dict, gold: dict) -> dict:
             "matched": gold is not None,
             "pred_desc": shown(beat.get("desc", "")),
             "pred_keyframes": [k["file"] for k in beat.get("keyframes", []) if k.get("file")],
+            # What the pose model measured for this beat and on its evidence frames, named as the description names people.
+            "pred_measured": [shown(line) for line in (posed.get("beats") or [[]] * len(p_beats))[pi]] if posed else None,
+            "pred_people": [[{**p, "id": shown(p["id"])} for p in (posed.get("keyframes") or {}).get(k["file"], [])]
+                            for k in beat.get("keyframes", []) if k.get("file")] if posed else None,
         }
 
     return {

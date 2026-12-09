@@ -37,6 +37,13 @@ def build_page(
         item["matched"] = pair.get("matched", True)
         item["gold_end"] = ends.get(round(entry.gold_start, 3)) if item["matched"] else pair.get("pred_end")
         item["images"] = [u for u in (_uri(reviews_path.parent, k) for k in entry.keyframes) if u]
+        item["measured"] = pair.get("pred_measured")
+        people = pair.get("pred_people")
+        item["people"] = people if people and len(people) == len(item["images"]) else None
+        # What was said of the same stretch the time before, and what the person made of it: the new text is read against it.
+        before = [e for e in reviews.entries if e.key not in current and e.verdict and round(e.gold_start, 2) == round(entry.gold_start, 2)]
+        item["previous"] = {"desc": before[-1].pred_desc, "verdict": before[-1].verdict, "comment": before[-1].comment,
+                            "errors": before[-1].errors} if before and item["current"] else None
         entries.append(item)
     data = {
         "video": reviews.video,
@@ -53,6 +60,8 @@ def build_page(
         "characters": [{"id": (label_map or {}).get(c["id"], c["id"]) if labels_rewritten else c["id"],
                         "run_id": c["id"], "desc": c.get("desc", "")} for c in characters or []],
         "cast_source": cast_source,
+        "joint": 0.5,
+        "posed": any(pair.get("pred_measured") is not None for pair in pairs),
     }
     # A changed review file gets a fresh browser-side draft instead of a stale one.
     data["stamp"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]

@@ -157,6 +157,7 @@ vpp ui
 | `vpp golden check [DIR]` | 檢查 golden set 清單、標註與覆核檔 |
 | `vpp eval score [--golden G] --pred P --out DIR [--reviews R]` | 對照標註評分；不給 `--golden` 時不評分，只把這次觀察的每一筆描述排進覆核檔並產生描述覆核頁 |
 | `vpp run <影片> --cuts-from G` | 用標註檔 `G` 裡確認過的剪接點取代偵測到的（只限單一影片） |
+| `vpp run <影片> --scene-threshold 0.07` | 這一次執行用這個剪接偵測門檻，取代設定檔的 `sampling.scene_threshold`。介面會自動帶上你在「剪接偵測」那一步為這支影片設的門檻 |
 | `vpp run <影片> --beats-from G` | beat 以標註檔 `G` 裡標的為準，模型只負責描述；標的 beat 可以跨越剪接點（只限單一影片） |
 | `vpp eval batch [DIR] --config C --out DIR` | 對 golden set 中本機有的影片逐支執行、評分並彙總 |
 | `vpp eval compare A.json B.json` | 比較兩次評分（單支的 `metrics.json` 或批次的 `summary.json`） |

@@ -278,6 +278,7 @@ class Workspace:
                              "corrected": used and used["corrected"], "uncorrected": used and used["uncorrected"],
                              # The description review was changed since: what was written is of the earlier verdicts.
                              "reviewed_since": fresh and self._review_digest(entry, observed) not in (None, used and used["digest"])}
+            state["threshold"] = (_read(run / "shots.json") or {}).get("threshold")
             made = (_read(run / comfy.FILE) or {}).get("cards")
             if made is not None:
                 state["generated"] = {"made": sum(c["status"] == comfy.OK for c in made), "cards": len(made),
@@ -314,6 +315,9 @@ class Workspace:
     def run(self, vid: str, full: bool) -> None:
         entry = self.entry(vid)
         args = ["run", entry["path"], "--config", str(self.config)] + (["--full"] if full else [])
+        if entry.get("threshold"):
+            # The threshold the cuts on this page were found with is the one the run uses: one place to set it.
+            args += ["--scene-threshold", f"{entry['threshold']:g}"]
         try:   # the cuts the person confirmed, when there is an annotation that can be read
             golden.load_annotation(self.annotation(entry))
             args += ["--cuts-from", str(self.annotation(entry)), "--beats-from", str(self.annotation(entry))]

@@ -90,7 +90,16 @@ function flash(text) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { $("flash").style.display = "none"; }, 6000);
 }
+// Work started with a setting ticked but not saved would run under the old settings without saying so.
+const STARTS = ["/api/run", "/api/rescan", "/api/text", "/api/generate", "/api/score", "/api/doctor"];
 async function post(path, body) {
+  if (STARTS.includes(path) && typeof edits === "object" && Object.keys(edits).length) {
+    if (!confirm("「調整設定」裡有改了還沒儲存的設定。
+
+按「確定」先儲存再開始；按「取消」就不開始。")) return null;
+    await saveSettings();
+    if (Object.keys(edits).length) return null;   // the file refused them: the reason is on the page
+  }
   try {
     const res = await fetch(path, { method: "POST", headers: { "X-VPP": "1" }, body: JSON.stringify(body || {}) });
     const out = await res.json();
@@ -176,7 +185,8 @@ function card(v, state) {
   const threshold = el("input", { type: "number", min: "0.02", max: "1", step: "0.05", value: v.threshold || "" });
   const cuts = v.cuts === null ? mark("還沒偵測", "todo")
     : mark(`${v.cuts.length} 個剪接點（${v.cuts.length + 1} 個鏡頭，門檻 ${v.threshold}）`);
-  const differs = v.cuts !== null && state.config.scene_threshold !== undefined && v.threshold !== state.config.scene_threshold;
+  // The run there is was cut with another threshold than the one set here now.
+  const differs = v.cuts !== null && !!(v.run && v.run.threshold) && v.threshold !== v.run.threshold;
 
   const ann = !v.annotation ? mark("沒有標註（選做）：剪接點用偵測到的，beat 由模型切", "todo")
     : v.annotation.error ? mark("檔案讀不進來：" + v.annotation.error, "err")
@@ -254,8 +264,8 @@ function card(v, state) {
         link("開啟報告", "/page/report?id=" + id, !!(run && stage === "done"), false),
         el("button", { textContent: "從清單移除", disabled: !idle, onclick: () => { if (confirm(`把 ${v.id} 從清單移除？影片與結果的檔案都不會刪；之後要再列出來，用「加入影片」加回來。`)) post("/api/remove", { id: v.id }); } }))));
   if (differs) box.append(el("p", { className: "warn", textContent:
-    `這裡剪接偵測用的門檻是 ${v.threshold}，但角色掃描與觀察用的是 config.yaml 的 ${state.config.scene_threshold}，切出來的鏡頭會不一樣。`
-    + `請把 config.yaml 的 sampling.scene_threshold 改成 ${v.threshold} 再掃描角色。` }));
+    `目前的結果是用門檻 ${v.run.threshold} 切鏡頭做出來的，這裡現在設的是 ${v.threshold}。下一次按「開始掃描角色」或「重新觀察」會用 ${v.threshold}，`
+    + `並另開一個執行目錄：角色掃描、角色覆核、觀察都會重做。不想重做就把門檻改回 ${v.run.threshold} 再按「重新偵測」。` }));
   if (next === "cast" && t.scan && t.annotation && t.scan < t.annotation) box.append(el("p", { className: "hint", textContent:
     `第 3 步在 ${when(t.scan)} 已經做過（比標註早），所以接下來是角色覆核。想讓模型重新認一次角色，按第 3 步的「重新掃描角色」。` }));
   if (stage === "review") box.append(el("p", { className: "hint", textContent: "開啟角色覆核頁，確認每個鏡頭並按儲存，再回來按「開始觀察」。角色代號請和標註用的一致。" }));
