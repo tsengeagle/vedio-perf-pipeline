@@ -303,3 +303,18 @@ def test_a_run_made_before_segments_got_their_name_is_resumed_without_asking_aga
     assert len(server.requests) == asked and [p.name for p in (tmp_path / "o").iterdir()] == [run_dir.name]
     assert (run_dir / "segments" / "s0001.json").is_file() and not (run_dir / "windows").exists()
     assert not list((run_dir / "frames").glob("w*"))
+
+
+def test_cuts_a_person_confirmed_replace_the_detected_ones(clip, server, tmp_path):
+    cfg = make_cfg(server)
+    plain, _ = go(clip, cfg, tmp_path)
+    found = load(plain, "observation.json")["shots"]
+    # Confirming what the detection found is the same run, and says so.
+    same, _ = go(clip, cfg, tmp_path, cuts=list(found))
+    assert same == plain and "經人工確認" in load(same, "observation.json")["shots_source"]
+    # Other cuts make other shots: another run, observed with those shots.
+    other, _ = go(clip, cfg, tmp_path, cuts=[2.5])
+    observation = load(other, "observation.json")
+    assert other != plain and observation["shots"] == [2.5] and "標註" in observation["shots_source"]
+    assert load(other, "shots.json") == {"source": "annotation", "cuts": [2.5]}
+    assert go(clip, cfg, tmp_path, cuts=[2.5])[0] == other

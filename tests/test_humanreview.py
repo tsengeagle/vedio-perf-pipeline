@@ -152,3 +152,19 @@ def test_the_file_the_review_page_saves_is_a_valid_review_file(tmp_path):
     first, second = reviews.entries
     assert first.verdict == "partial" and first.errors == ["direction", "gaze"] and first.pred_desc == 'A 說 "hi"：轉頭'
     assert second.verdict is None and second.keyframes == []
+
+
+def test_the_review_page_lists_the_cast_under_the_labels_the_descriptions_use(tmp_path):
+    import re
+
+    from vpp import reviewpage
+    reviews = humanreview.ReviewFile(video="clip01", entries=[])
+    cast = [{"id": "A", "desc": "白髮"}, {"id": "B", "desc": "黑髮"}]
+    page = reviewpage.build_page(reviews, tmp_path / "clip01.yaml", [], tmp_path / "out", characters=cast, cast_source="human")
+    data = json.loads(re.search(r"const DATA = (.*);\n", page.read_text(encoding="utf-8")).group(1))
+    assert data["cast_source"] == "human" and [(c["id"], c["desc"]) for c in data["characters"]] == [("A", "白髮"), ("B", "黑髮")]
+    # Descriptions rewritten to the annotation's labels: the list follows them and keeps the run's label.
+    page = reviewpage.build_page(reviews, tmp_path / "clip01.yaml", [], tmp_path / "out", label_map={"A": "B", "B": "A"},
+                                 labels_rewritten=True, characters=cast, cast_source="human")
+    data = json.loads(re.search(r"const DATA = (.*);\n", page.read_text(encoding="utf-8")).group(1))
+    assert [(c["id"], c["run_id"]) for c in data["characters"]] == [("B", "A"), ("A", "B")]

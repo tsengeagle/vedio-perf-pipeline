@@ -22,16 +22,20 @@ def build_page(
     reviews: ReviewFile, reviews_path: Path, pairs: list[dict], out_dir: Path,
     gold_beats: Optional[list[dict]] = None, video: Optional[Path] = None,
     label_map: Optional[dict] = None, labels_rewritten: bool = False,
+    characters: Optional[list[dict]] = None, cast_source: Optional[str] = None,
 ) -> Path:
     """Write the page for the review file as it is now; `pairs` says which entries are current."""
     reviews_path = Path(reviews_path).resolve()
-    current = {pair["key"] for pair in pairs}
+    current = {pair["key"]: pair for pair in pairs}
     ends = {round(b["start"], 3): b.get("end") for b in gold_beats or []}
     entries = []
     for entry in reviews.entries:
         item = entry.model_dump()
         item["current"] = entry.key in current
-        item["gold_end"] = ends.get(round(entry.gold_start, 3))
+        pair = current.get(entry.key) or {}
+        # Without an annotated beat the stretch to play is the one the description is about.
+        item["matched"] = pair.get("matched", True)
+        item["gold_end"] = ends.get(round(entry.gold_start, 3)) if item["matched"] else pair.get("pred_end")
         item["images"] = [u for u in (_uri(reviews_path.parent, k) for k in entry.keyframes) if u]
         entries.append(item)
     data = {
@@ -45,6 +49,10 @@ def build_page(
         # Where the run names the characters differently from the annotation, the reviewer is told.
         "label_map": label_map or {},
         "labels_rewritten": labels_rewritten,
+        # Who is who in this run, to read the descriptions against. Named as the descriptions name them.
+        "characters": [{"id": (label_map or {}).get(c["id"], c["id"]) if labels_rewritten else c["id"],
+                        "run_id": c["id"], "desc": c.get("desc", "")} for c in characters or []],
+        "cast_source": cast_source,
     }
     # A changed review file gets a fresh browser-side draft instead of a stale one.
     data["stamp"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]

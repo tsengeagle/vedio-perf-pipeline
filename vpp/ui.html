@@ -20,9 +20,12 @@ code{font:13px ui-monospace,monospace;color:#c8d0dc;word-break:break-all}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
 .card{border:1px solid #3a3f47;border-radius:8px;padding:12px 14px;margin:10px 0;background:#1c1f24}
 .card h3{margin:0;font-size:17px}
-.steps{display:grid;grid-template-columns:150px 1fr auto;gap:6px 12px;align-items:center;margin-top:8px}
+.steps{display:grid;grid-template-columns:200px 1fr auto;gap:6px 12px;align-items:center;margin-top:8px}
 .steps .name{color:#a0a6b0}
 .steps .name b{color:#e8e8e8;margin-right:6px}
+.steps .name i{display:inline-block;width:20px;font-style:normal;color:#5a606a}
+.steps .name.done i{color:#40d080} .steps .name.now{color:#e8e8e8;font-weight:600} .steps .name.now i{color:#5b9bff}
+.steps .at{color:#a0a6b0;font-size:13px;margin-left:8px}
 .steps .act{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 .steps input{width:70px}
 .done{color:#40d080} .todo{color:#a0a6b0}
@@ -32,11 +35,25 @@ pre{background:#0e1012;border:1px solid #3a3f47;border-radius:6px;padding:8px 10
 #browser div{padding:2px 6px;cursor:pointer;border-radius:4px} #browser div:hover{background:#2a2e34}
 #browser .vid{color:#8fc0ff}
 #flash{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:#000;border:1px solid #555;border-radius:6px;padding:8px 16px;display:none;max-width:80vw}
+table.list{border-collapse:collapse;width:100%}
+table.list th{text-align:left;font-weight:400;font-size:13px;color:#a0a6b0;padding:2px 12px 4px 0;border-bottom:1px solid #3a3f47}
+table.list td{padding:6px 12px 6px 0;border-bottom:1px solid #2a2e34;vertical-align:top}
+table.list tr.v{cursor:pointer} table.list tr.v:hover td{background:#1c1f24}
+table.list tr.v td:first-child{font-weight:600;white-space:nowrap}
+table.list tr.v td:first-child::before{content:"▸ ";color:#a0a6b0} table.list tr.v.open td:first-child::before{content:"▾ "}
+table.list tr.v.open td{border-bottom:none}
+table.list tr.d td{padding:0 0 8px}
+table.list .card{margin:0}
 table.m{border-collapse:collapse;font-size:13px} table.m td{padding:1px 14px 1px 0;color:#c8d0dc} table.m td:first-child{color:#a0a6b0}
 </style>
 <main>
   <h1>vpp 影片表演分析</h1>
   <div id="config" class="hint"></div>
+
+  <h2>處理過的影片</h2>
+  <div id="videos"></div>
+  <div class="row"><button id="scanBtn">重新尋找</button>
+    <span class="hint">列出這台電腦上標註過或讓模型看過的影片，最近處理的排在前面；點一列展開它的步驟。</span></div>
 
   <h2>加入影片</h2>
   <div class="row" id="add">
@@ -45,10 +62,7 @@ table.m{border-collapse:collapse;font-size:13px} table.m td{padding:1px 14px 1px
     <button id="browseBtn">瀏覽…</button>
   </div>
   <div id="browser" hidden></div>
-  <p class="hint">加入時會偵測剪接點。影片檔留在原處；執行結果寫在影片旁邊的 <code>&lt;檔名&gt;_output</code>，標註與描述覆核寫進 <code id="goldenDir"></code>。</p>
-
-  <h2>影片</h2>
-  <div id="videos"></div>
+  <p class="hint">加入時會偵測剪接點。影片檔留在原處；角色掃描與觀察的結果寫在影片旁邊的 <code>&lt;檔名&gt;_output</code>，標註與描述覆核寫進 <code id="goldenDir"></code>。</p>
 
   <h2>執行中的工作</h2>
   <div class="row"><span id="jobLine" class="hint">沒有工作在執行</span><button id="stopBtn" hidden>停止</button><button id="doctorBtn">檢查環境與模型</button></div>
@@ -80,110 +94,185 @@ async function post(path, body) {
 }
 const pct = (x) => (x === null || x === undefined ? "—" : x.toFixed(3));
 const secs = (x) => (x >= 60 ? Math.floor(x / 60) + " 分 " + Math.round(x % 60) + " 秒" : x.toFixed(1) + " 秒");
-const KIND = { run: "執行", score: "評分", doctor: "檢查環境" };
-const open = {};   // video id -> the report is shown
-const reports = {};
+const KIND = { run: "角色掃描／觀察", score: "評分", doctor: "檢查環境", text: "生成卡與短文" };
+// The one command behind steps 3 and 5 is named after the step it is doing for this video.
+function jobName(state) {
+  const job = state.job, v = state.videos.find((x) => x.id === job.video);
+  if (job.kind !== "run" || !v) return KIND[job.kind] || job.kind;
+  const stage = v.run ? v.run.stage : "";
+  return (stage === "reviewed" || stage === "done") && (v.times || {}).scan ? "觀察" : "角色掃描";
+}
+const shown = new Set(JSON.parse(localStorage.getItem("vpp-ui:shown") || "[]"));  // video ids whose steps are shown
+function show(id, on) {
+  on ? shown.add(id) : shown.delete(id);
+  localStorage.setItem("vpp-ui:shown", JSON.stringify([...shown]));
+}
+const when = (t) => (t ? new Date(t * 1000).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "—");
+const mark = (text, cls) => el("span", { className: cls || "", textContent: text });
 let busy = "";     // a request that takes a while is under way
 
-function step(n, name, status, ...actions) {
-  return [el("div", { className: "name" }, el("b", { textContent: n }), name), el("div", null, status), el("div", { className: "act" }, ...actions)];
+// state: "done", "now" (the step to do next), "todo", or "" for a step that is not something to finish.
+// at: when it was done, shown after the status.
+function step(n, name, state, at, status, ...actions) {
+  const sign = { done: "✓", now: "▶", todo: "○" }[state] || "";
+  const title = { done: "做過了", now: "接下來做這一步", todo: "還沒做" }[state] || "";
+  return [el("div", { className: "name " + state, title }, el("i", { textContent: sign }), el("b", { textContent: n }), name),
+    el("div", null, status, state === "done" && at ? el("span", { className: "at", textContent: when(at) }) : null),
+    el("div", { className: "act" }, ...actions)];
 }
 function link(text, href, enabled, next) {
   return el("a", { className: "btn" + (enabled ? "" : " off") + (next ? " next" : ""), href: enabled ? href : "#", textContent: text });
 }
-function card(v, state) {
+// One line per video: what has been done to it.
+function line(v, state) {
+  const run = v.run, stage = run ? run.stage : "", s = v.score;
   const jobHere = state.job.running && state.job.video === v.id;
+  const ann = !v.annotation ? mark("沒有", "todo") : v.annotation.error ? mark("讀不進來", "err") : mark(`${v.annotation.beats} 個 beat`, "done");
+  const ran = jobHere ? mark(jobName(state) + "中…") : !run ? mark("還沒掃描角色", "todo")
+    : stage === "review" ? mark("等你覆核角色") : stage === "reviewed" ? mark("角色已確認，待觀察")
+    : stage === "started" ? mark("角色掃描沒有跑完") : mark(`觀察完成：${run.beats} 個 beat`, "done");
+  const score = !s || s.description_reviewed === undefined || s.description_reviewed === null ? mark("—", "todo")
+    : mark(`描述正確率 ${pct(s.description_correct_rate)}` + (s.description_pending ? `，待覆核 ${s.description_pending} 筆` : ""), s.description_pending ? "" : "done");
+  const row = el("tr", { className: "v" + (shown.has(v.id) ? " open" : ""), title: v.path,
+    onclick: () => { show(v.id, !shown.has(v.id)); if (last) draw(last); } },
+    el("td", { textContent: v.id }), el("td", { textContent: secs(v.duration) }),
+    el("td", null, v.missing ? mark("影片檔不見了", "err") : ann), el("td", null, ran), el("td", null, score),
+    el("td", { className: "hint", textContent: when(v.worked) }));
+  if (!shown.has(v.id)) return [row];
+  return [row, el("tr", { className: "d" }, el("td", { colSpan: 6 }, card(v, state)))];
+}
+function draw(state) {
+  $("videos").replaceChildren(state.videos.length
+    ? el("table", { className: "list" },
+        el("tr", null, ...["影片", "片長", "標註", "進度", "描述覆核", "最後處理"].map((t) => el("th", { textContent: t }))),
+        ...state.videos.flatMap((v) => line(v, state)))
+    : el("p", { className: "hint", textContent: "這台電腦還沒有處理過的影片。在下面貼上路徑，或按「瀏覽…」選一支。" }));
+}
+// The step to do next: 角色掃描 → 角色覆核 → 觀察 → 描述覆核 → 生成卡與短文. Annotating and scoring are optional
+// (only videos that matter get annotated), so they are never what is pointed at.
+function nextStep(v) {
+  const run = v.run, stage = run ? run.stage : "";
+  return !run || stage === "started" ? "run" : stage === "review" ? "cast" : stage === "reviewed" ? "rerun"
+    : !v.score || v.score.description_pending ? "review"
+    : !(run.text && run.text.fresh && !run.text.reviewed_since) ? "text" : "";
+}
+function card(v, state) {
+  const running = state.job.running && state.job.video === v.id && state.job.kind === "run";
   const idle = !state.job.running && !busy;
   const id = encodeURIComponent(v.id);
-  const run = v.run, stage = run ? run.stage : "";
-  // The one thing to do next is the highlighted button.
-  const next = !v.annotation && !run ? "annotate" : !run ? "run" : stage === "review" ? "cast" : stage !== "done" ? "run"
-    : !v.annotation ? "annotate" : !v.score || v.score.description_pending ? "review" : "";
+  const run = v.run, stage = run ? run.stage : "", s0 = v.score;
+  const annotated = !!(v.annotation && !v.annotation.error);
+  // While the cast is being scanned again the earlier results are still there, but step 3 is not done.
+  const scanned = (stage === "review" || stage === "reviewed" || stage === "done") && !(running && !(v.times || {}).scan);
+  const next = nextStep(v);  // the one thing to do next is the highlighted button
 
   const threshold = el("input", { type: "number", min: "0.02", max: "1", step: "0.05", value: v.threshold || "" });
-  const cuts = v.cuts === null ? el("span", { className: "todo", textContent: "還沒偵測" })
-    : el("span", null, `${v.cuts.length + 1} 個鏡頭（${v.cuts.length} 個剪接點，門檻 ${v.threshold}）`);
+  const cuts = v.cuts === null ? mark("還沒偵測", "todo")
+    : mark(`${v.cuts.length} 個剪接點（${v.cuts.length + 1} 個鏡頭，門檻 ${v.threshold}）`);
   const differs = v.cuts !== null && state.config.scene_threshold !== undefined && v.threshold !== state.config.scene_threshold;
 
-  const ann = !v.annotation ? el("span", { className: "todo", textContent: "還沒標註" })
-    : v.annotation.error ? el("span", { className: "err", textContent: "檔案讀不進來：" + v.annotation.error })
-    : el("span", { className: "done", textContent: `已標註：${v.annotation.beats} 個 beat、${v.annotation.shots} 個鏡頭` });
+  const ann = !v.annotation ? mark("沒有標註（選做）：剪接點用偵測到的，beat 由模型切", "todo")
+    : v.annotation.error ? mark("檔案讀不進來：" + v.annotation.error, "err")
+    : mark(`已標註：${v.annotation.beats} 個 beat、${v.annotation.shots - 1} 個剪接點`, "done");
 
-  const runText = jobHere && state.job.kind === "run" ? "執行中…"
-    : !run ? "還沒執行" : stage === "review" ? "角色掃描完成，等你覆核角色"
-    : stage === "reviewed" ? "角色已確認，可以接著執行" : stage === "started" ? "上次沒有跑完，再按一次會接續"
-    : `完成：${run.beats} 個 beat` + (run.segments ? "（區間 " + Object.entries(run.segments).map(([k, n]) => k + " " + n).join("、") + "）" : "");
-  const runLabel = !run ? "開始執行" : stage === "done" ? "重新檢查" : "接著執行";
-  const runBtn = el("button", { textContent: runLabel, className: next === "run" ? "next" : "", disabled: !idle || stage === "review",
-    onclick: () => post("/api/run", { id: v.id }) });
+  const firstText = running && !scanned ? mark("角色掃描中…") : !run ? mark("還沒掃描", "todo")
+    : stage === "started" ? mark("上次沒有跑完，再按一次會接續") : mark("角色掃描完成", "done");
+  const firstBtn = scanned
+    ? el("button", { textContent: "重新掃描角色", disabled: !idle, onclick: () => {
+        if (confirm(`重新掃描 ${v.id} 的角色？\n\n模型會重新看每個鏡頭有誰，跑完再停在角色覆核。`
+          + (run.cast_saved ? "已存的角色覆核是針對上一次掃描的，會作廢（另存為 cast_review.previous.json），要重新覆核；" : "")
+          + (stage === "done" ? "之後還要「重新觀察」才會有新的描述。" : ""))) post("/api/rescan", { id: v.id });
+      } })
+    : el("button", { textContent: stage === "started" ? "接續掃描角色" : "開始掃描角色", className: next === "run" ? "next" : "",
+        disabled: !idle, onclick: () => post("/api/run", { id: v.id }) });
 
-  const castText = !run || !run.cast_page ? el("span", { className: "todo", textContent: "執行之後才有" })
-    : run.cast_saved ? el("span", { className: "done", textContent: "已存檔" }) : el("span", { textContent: "還沒存檔" });
+  const castText = !run || !run.cast_page ? mark("角色掃描之後才有", "todo")
+    : stage === "review" ? mark("等你覆核角色") : mark("已覆核並存檔", "done");
+  const t = v.times || {}, st = (done, key) => (done ? "done" : next === key ? "now" : "todo");
+  const reviewed = !!(s0 && s0.description_reviewed !== undefined && s0.description_reviewed !== null && !s0.description_pending);
+
+  const againText = running && scanned ? mark("觀察中…") : stage === "reviewed" ? mark("角色已確認，可以開始觀察")
+    : stage === "done" ? mark(`觀察完成：${run.beats} 個 beat` + (run.segments ? "（區間 " + Object.entries(run.segments).map(([k, n]) => k + " " + n).join("、") + "）" : ""), "done")
+    : mark("角色覆核存檔之後", "todo");
+  const againBtn = el("button", { textContent: stage === "done" ? "重新觀察" : "開始觀察", className: next === "rerun" ? "next" : "",
+    disabled: !idle || !(stage === "reviewed" || stage === "done"), onclick: () => post("/api/run", { id: v.id }) });
 
   const s = v.score;
-  const scoreText = !s ? el("span", { className: "todo", textContent: run && stage === "done" && v.annotation ? "還沒評分" : "需要標註與執行結果" })
+  const canReview = !!(run && stage === "done");
+  const canScore = canReview && !!(v.annotation && !v.annotation.error);
+  const scoreText = !annotated ? mark("有標註才能評分（選做）", "todo") : !s || !s.annotated ? mark(canScore ? "還沒評分" : "需要觀察結果", "todo")
     : el("table", { className: "m" },
-        el("tr", null, el("td", { textContent: "鏡頭" }), el("td", { textContent: `precision ${pct(s.shot_precision)}　recall ${pct(s.shot_recall)}` })),
-        el("tr", null, el("td", { textContent: "beat" }), el("td", { textContent: `precision ${pct(s.beat_precision)}　recall ${pct(s.beat_recall)}　起點誤差 ${pct(s.beat_start_mae)} 秒　誰先動 ${pct(s.initiator_accuracy)}` })),
-        el("tr", null, el("td", { textContent: "描述" }), el("td", { textContent: s.description_reviewed === undefined || s.description_reviewed === null ? "—"
-          : `正確率 ${pct(s.description_correct_rate)}（已覆核 ${s.description_reviewed} 筆，待覆核 ${s.description_pending} 筆）` })),
+        el("tr", null, el("td", { textContent: "剪接點" }), el("td", { textContent: `精確率 ${pct(s.shot_precision)}　召回率 ${pct(s.shot_recall)}` })),
+        el("tr", null, el("td", { textContent: "beat" }), el("td", { textContent: `精確率 ${pct(s.beat_precision)}　召回率 ${pct(s.beat_recall)}　起點平均誤差 ${pct(s.beat_start_mae)} 秒　主動者 ${pct(s.initiator_accuracy)}` })),
         s.missed && s.missed.length ? el("tr", null, el("td", { textContent: "漏掉" }), el("td", { textContent: s.missed.join("；") })) : null);
-  const canScore = !!(run && stage === "done" && v.annotation && !v.annotation.error);
+  const reviewText = !s || s.description_reviewed === undefined || s.description_reviewed === null ? mark(canReview ? "還沒覆核" : "觀察之後才有", "todo")
+    : mark(`描述正確率 ${pct(s.description_correct_rate)}（已覆核 ${s.description_reviewed} 筆，待覆核 ${s.description_pending} 筆）`, s.description_pending ? "" : "done");
 
+  const tx = run && run.text, texted = !!(tx && tx.fresh && !tx.reviewed_since && stage === "done");
+  const fixed = tx && tx.corrected !== null && tx.corrected !== undefined
+    ? `；${tx.corrected} 筆描述依你的更正改寫` + (tx.uncorrected ? `，${tx.uncorrected} 筆判定不正確但沒有更正可用` : "") : "";
+  const textJob = state.job.running && state.job.video === v.id && state.job.kind === "text";
+  const textText = textJob ? mark("產生中…") : stage !== "done" ? mark("觀察之後才有", "todo")
+    : !tx || !tx.narrative ? mark(tx && tx.cards ? `只有 ${tx.cards} 張生成卡，還沒有短文` : "還沒產生", "todo")
+    : !tx.fresh ? mark("是上一次觀察的，要重新產生")
+    : tx.reviewed_since ? mark("描述覆核在這之後改過，要重新產生才會用上")
+    : mark(`${tx.cards} 張生成卡、短文` + fixed + (tx.dod === true ? "；檢查 G1–G7 全部通過" : tx.dod === false ? "；檢查有項目沒通過，看報告的「檢查結果」" : ""), "done");
   const box = el("div", { className: "card" },
-    el("div", { className: "row" }, el("h3", { textContent: v.id }), el("span", { className: "hint", textContent: secs(v.duration) }),
-      el("code", { textContent: v.path })),
+    el("div", { className: "row" }, el("code", { textContent: v.path }),
+      v.missing ? mark("影片檔不在這個位置了；搬回來，或移除後從新的位置加入", "err") : null),
     el("div", { className: "steps" },
-      ...step("1", "鏡頭", cuts, threshold,
+      ...step("1", "剪接偵測", v.cuts !== null ? "done" : "todo", 0, cuts, threshold,
         el("button", { textContent: "重新偵測", disabled: !idle, onclick: () => slow("偵測剪接點", "/api/detect", { id: v.id, threshold: threshold.value }) })),
-      ...step("2", "標註", ann, link(v.annotation ? "修改標註" : "開始標註", "/page/annotate?id=" + id, true, next === "annotate")),
-      ...step("3", "執行", el("span", { textContent: runText }), runBtn),
-      ...step("4", "角色覆核", castText, link("開啟角色覆核頁", "/page/cast?id=" + id, !!(run && run.cast_page), next === "cast")),
-      ...step("5", "評分與描述覆核", scoreText,
-        el("button", { textContent: "重新評分", disabled: !idle || !canScore, onclick: () => post("/api/score", { id: v.id }) }),
-        link("開啟描述覆核頁", "/page/review?id=" + id, canScore, next === "review")),
-      ...step("6", "報告", el("span", { className: "hint", textContent: run ? run.dir : "" }),
-        el("button", { textContent: open[v.id] ? "收起" : "看報告", disabled: !(run && stage === "done"), onclick: () => toggleReport(v.id) }),
-        el("button", { textContent: "從清單移除", disabled: !idle, onclick: () => { if (confirm(`把 ${v.id} 從清單移除？影片與結果的檔案都不會刪。`)) post("/api/remove", { id: v.id }); } }))));
+      ...step("2", "標註（選做）", annotated ? "done" : "", t.annotation, ann, link(v.annotation ? "修改標註" : "開始標註", "/page/annotate?id=" + id, true, false)),
+      ...step("3", "角色掃描", st(scanned, "run"), t.scan, firstText, firstBtn),
+      ...step("4", "角色覆核", st(stage === "reviewed" || (stage === "done" && run.cast_saved), "cast"), t.cast, castText,
+        link(run && run.cast_saved && stage !== "review" ? "修改角色覆核" : "開啟角色覆核頁", "/page/cast?id=" + id, !!(run && run.cast_page), next === "cast")),
+      ...step("5", "觀察", st(stage === "done", "rerun"), t.run, againText, againBtn),
+      ...step("6", "描述覆核", st(reviewed, "review"), 0, reviewText, link("開啟描述覆核頁", "/page/review?id=" + id, canReview, next === "review")),
+      ...step("7", "評分（選做）", annotated && s && s.annotated ? "done" : "", t.score, scoreText,
+        el("button", { textContent: s && s.annotated ? "重新評分" : "評分", disabled: !idle || !canScore, onclick: () => post("/api/score", { id: v.id }) })),
+      ...step("8", "生成卡與短文", st(texted, "text"), t.text, textText,
+        el("button", { textContent: tx && tx.narrative ? "重新產生" : "產生生成卡與短文", className: next === "text" ? "next" : "",
+          disabled: !idle || stage !== "done", onclick: () => post("/api/text", { id: v.id }) })),
+      ...step("9", "報告", "", 0, el("span", { className: "hint", textContent: run ? run.dir : "" }),
+        link("開啟報告", "/page/report?id=" + id, !!(run && stage === "done"), false),
+        el("button", { textContent: "從清單移除", disabled: !idle, onclick: () => { if (confirm(`把 ${v.id} 從清單移除？影片與結果的檔案都不會刪；之後要再列出來，用「加入影片」加回來。`)) post("/api/remove", { id: v.id }); } }))));
   if (differs) box.append(el("p", { className: "warn", textContent:
-    `這裡偵測用的門檻是 ${v.threshold}，但執行時管線用的是 config.yaml 的 ${state.config.scene_threshold}，切出來的鏡頭會不一樣。`
-    + `請把 config.yaml 的 sampling.scene_threshold 改成 ${v.threshold} 再執行。` }));
-  if (stage === "review") box.append(el("p", { className: "hint", textContent: "開啟角色覆核頁，確認每個鏡頭並按儲存，再回來按「接著執行」。角色代號請和標註用的一致。" }));
+    `這裡剪接偵測用的門檻是 ${v.threshold}，但角色掃描與觀察用的是 config.yaml 的 ${state.config.scene_threshold}，切出來的鏡頭會不一樣。`
+    + `請把 config.yaml 的 sampling.scene_threshold 改成 ${v.threshold} 再掃描角色。` }));
+  if (next === "cast" && t.scan && t.annotation && t.scan < t.annotation) box.append(el("p", { className: "hint", textContent:
+    `第 3 步在 ${when(t.scan)} 已經做過（比標註早），所以接下來是角色覆核。想讓模型重新認一次角色，按第 3 步的「重新掃描角色」。` }));
+  if (stage === "review") box.append(el("p", { className: "hint", textContent: "開啟角色覆核頁，確認每個鏡頭並按儲存，再回來按「開始觀察」。角色代號請和標註用的一致。" }));
   if (s && s.label_map && Object.entries(s.label_map).some(([a, b]) => a !== b)) box.append(el("p", { className: "warn", textContent:
-    "這次執行的角色代號和標註不一致（" + Object.entries(s.label_map).map(([a, b]) => `執行的 ${a} 是標註的 ${b}`).join("、") + "）；分數已自動對應。" }));
-  if (open[v.id]) box.append(el("pre", { textContent: reports[v.id] || "（沒有報告）" }));
+    "這次觀察的角色代號和標註不一致（" + Object.entries(s.label_map).map(([a, b]) => `觀察的 ${a} 是標註的 ${b}`).join("、") + "）；分數已自動對應。" }));
   return box;
 }
-async function toggleReport(id) {
-  open[id] = !open[id];
-  if (open[id]) {
-    const res = await fetch("/api/report?id=" + encodeURIComponent(id));
-    reports[id] = (await res.json()).text;
-  }
-  refresh();
-}
-async function slow(what, path, body) {
+async function slowOut(what, path, body) {
   busy = what;
   $("jobLine").textContent = what + "中…";
-  await post(path, body);
+  const out = await post(path, body);
   busy = "";
   refresh();
+  return out;
 }
+const slow = slowOut;
 
-let last = null;
+let last = null, running = "";
 function render(state) {
   last = state;
+  const job0 = state.job;
   const c = state.config;
   $("config").replaceChildren(...(c.error ? [el("span", { className: "err", textContent: `設定檔 ${c.path} 讀不進來：${c.error}` })]
     : ["設定檔 ", el("code", { textContent: c.path }), `　模型 ${c.model}　鏡頭門檻 ${c.scene_threshold}　beat 單位 ${c.unit}　逐人觀察 ${c.per_person ? "開" : "關"}`]));
   $("goldenDir").textContent = state.golden;
   // Typing in a threshold box must survive the periodic refresh.
   const typing = document.activeElement && document.activeElement.tagName === "INPUT" && $("videos").contains(document.activeElement);
-  if (!typing) $("videos").replaceChildren(...(state.videos.length ? state.videos.map((v) => card(v, state))
-    : [el("p", { className: "hint", textContent: "還沒有影片。在上面貼上路徑，或按「瀏覽…」選一支。" })]));
+  if (job0.running && job0.video && running !== job0.video) show(job0.video, true);  // the one being worked on is shown
+  running = job0.running ? job0.video : "";
+  if (!typing) draw(state);
   const job = state.job;
-  const code = { 0: "完成", 2: "完成但有缺口，看報告；再執行一次只會重試沒完成的部分", 3: "已停在角色覆核，等你覆核角色" };
-  $("jobLine").textContent = busy ? busy + "中…" : job.running ? `${KIND[job.kind] || job.kind} ${job.video}　已經 ${secs(job.seconds)}`
+  const code = job.kind === "text" ? { 0: "完成，檢查全部通過", 2: "完成，但檢查有項目沒通過；開啟報告看「檢查結果」" } : { 0: "完成", 2: "完成但有缺口，看報告；按「重新觀察」只會重試沒完成的部分", 3: "已停在角色覆核，等你覆核角色後按「開始觀察」" };
+  $("jobLine").textContent = busy ? busy + "中…" : job.running ? `${jobName(state)} ${job.video}　已經 ${secs(job.seconds)}`
     : job.kind ? `上一個工作：${KIND[job.kind] || job.kind} ${job.video}　${code[job.code] || "結束碼 " + job.code + "，看下面的訊息"}` : "沒有工作在執行";
   $("stopBtn").hidden = !job.running;
   $("doctorBtn").disabled = job.running;
@@ -204,7 +293,11 @@ async function tick() {
 // ---- adding a video ----
 async function add(path) {
   if (!path.trim()) return flash("請先填影片的路徑");
-  await slow("讀取影片並偵測剪接點", "/api/add", { path });
+  const before = new Set((last ? last.videos : []).map((v) => v.id));
+  const out = await slowOut("讀取影片並偵測剪接點", "/api/add", { path });
+  if (!out) return;
+  out.videos.filter((v) => !before.has(v.id)).forEach((v) => show(v.id, true));
+  draw(out);
   $("path").value = "";
 }
 $("addBtn").onclick = () => add($("path").value);
@@ -225,6 +318,11 @@ async function browse(dir) {
     !out.videos.length && !out.folders.length ? el("div", { className: "hint", textContent: "（這裡沒有資料夾或影片）" }) : null);
 }
 $("browseBtn").onclick = () => ($("browser").hidden ? browse(localStorage.getItem("vpp-ui:dir") || "") : ($("browser").hidden = true));
+$("scanBtn").onclick = async () => {
+  const before = last ? last.videos.length : 0;
+  const out = await slowOut("尋找處理過的影片", "/api/scan");
+  if (out) flash(out.videos.length > before ? `多找到 ${out.videos.length - before} 支` : "沒有新的；不在「影片」資料夾裡的，用「加入影片」加進來，之後就會記得");
+};
 $("stopBtn").onclick = () => post("/api/stop");
 $("doctorBtn").onclick = () => post("/api/doctor");
 tick();

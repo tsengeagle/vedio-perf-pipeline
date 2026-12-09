@@ -17,7 +17,7 @@ from . import audio, cards, cast, gates, golden, humanreview, llm, media, pipeli
 from .config import load_config
 from .parsing import ParseError, extract_json
 from .annotate import build_page
-from . import reviewpage
+from . import corrections, reviewpage
 from .sheet import build_sheet
 
 
@@ -189,9 +189,18 @@ def _relative(target: Path, start: Path) -> str:
         return target.resolve().as_posix()
 
 
+# What an annotation is needed for; without one only the descriptions can be judged.
+_NEEDS_ANNOTATION = ("shot_precision", "shot_recall", "beat_precision", "beat_recall", "beat_start_mae", "initiator_accuracy")
+
+
 def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None, video: Path | None = None) -> dict:
+    """`ann`: the annotation, or None for a video nobody annotated: its descriptions are still put up for review."""
     pred = json.loads(pred_path.read_text(encoding="utf-8"))
-    metrics = scoring.score(pred, ann.model_dump())
+    name = ann.video if ann is not None else pred["video"]
+    metrics = scoring.score(pred, ann.model_dump() if ann is not None else {})
+    metrics["annotated"] = ann is not None
+    if ann is None:
+        metrics.update({key: None for key in _NEEDS_ANNOTATION}, initiator_scored=0, missed=[], spurious=[])
     # "human" when a person confirmed who is who: such a run is not comparable with an unattended one.
     metrics["cast_source"] = (pred.get("cast") or {}).get("source")
     run_dir = pred_path.parent
@@ -202,19 +211,22 @@ def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None, video
             json.loads(source.read_text(encoding="utf-8"))["duration"],
         ))
     if reviews_path:
-        reviews = humanreview.load(reviews_path, ann.video)
+        reviews = humanreview.load(reviews_path, name)
         metrics.update(humanreview.sync(reviews, metrics["pairs"], _relative(run_dir, reviews_path.parent)))
         humanreview.save(reviews_path, reviews)
-        beats = [b.model_dump() for b in ann.beats]
+        beats = [b.model_dump() for b in ann.beats] if ann is not None else []
         reviewpage.build_page(reviews, reviews_path, metrics["pairs"], out, beats, video,
-                              metrics["label_map"], metrics["labels_rewritten"])
+                              metrics["label_map"], metrics["labels_rewritten"],
+                              pred.get("characters") or [], metrics["cast_source"])
     store.write_json(out / "metrics.json", metrics)
-    store.write_text(out / "eval_report.md", scoring.render_report(ann.video, metrics, _relative(run_dir, out)))
+    store.write_text(out / "eval_report.md", scoring.render_report(name, metrics, _relative(run_dir, out)))
     return metrics
 
 
-def eval_score(golden_path: str, pred_path: str, out_dir: str, reviews_path: str | None, video: str | None = None) -> int:
-    ann = golden.load_annotation(Path(golden_path))
+def eval_score(golden_path: str | None, pred_path: str, out_dir: str, reviews_path: str | None, video: str | None = None) -> int:
+    ann = golden.load_annotation(Path(golden_path)) if golden_path else None
+    if ann is None:
+        print("no annotation: only the descriptions are put up for review; cuts and beats are not scored")
     out = Path(out_dir)
     metrics = _score_one(ann, Path(pred_path), out, Path(reviews_path) if reviews_path else None,
                          Path(video) if video else None)
@@ -301,7 +313,11 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
 def _run_one(video: Path, cfg, out, args) -> int:
     try:
-        run_dir, health = pipeline.run(video, cfg, out)
+        cuts = None
+        if getattr(args, "cuts_from", None):
+            cuts = golden.load_annotation(Path(args.cuts_from)).shots
+            print(f"cuts: {len(cuts)} confirmed in {args.cuts_from}")
+        run_dir, health = pipeline.run(video, cfg, out, cuts=cuts)
     except cast.ReviewPending as pending:
         print(f"[paused] the cast scan is done and needs your review.\n"
               f"  1. open in a browser: {pending.page}\n"
@@ -332,16 +348,21 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--config", default="config.yaml")
     r.add_argument("--out", default=None, help="default: <video name>_output next to the video")
     r.add_argument("--cards", action="store_true", help="also generate cards when every segment succeeded")
+    r.add_argument("--cuts-from", default=None, help="an annotation file: use the cuts confirmed in it instead of "
+                   "the detected ones (one video only)")
     r.add_argument("--full", action="store_true", help="cards, narrative and review too; exit 0 only if the DoD is met")
     for name, text in (
         ("cards", "generate one video prompt card per beat of a finished run"),
         ("narrative", "write the performance narrative of a finished run"),
         ("review", "model review for spatial/temporal contradictions (feeds G4 and G5)"),
+        ("text", "cards, narrative and review of a finished run, then the gates; exit 0 only if the DoD is met"),
     ):
         c = sub.add_parser(name, help=text)
         c.add_argument("run_dir")
         c.add_argument("--config", default="config.yaml")
     r.add_argument("--clean", action="store_true", help="delete regenerable intermediate files afterwards")
+    sub.choices["text"].add_argument("--reviews", default=None, help="the description review file; descriptions it "
+                                     "corrected are rewritten from its comments before the cards and narrative are written")
     sub.add_parser("gates", help="recompute the G1-G7 summary of a run").add_argument("run_dir")
     sub.add_parser("clean", help="delete regenerable intermediate files of a run").add_argument("run_dir")
     p = sub.add_parser("probe", help="print source video metadata")
@@ -364,7 +385,7 @@ def _parser() -> argparse.ArgumentParser:
     g.add_parser("check", help="validate manifest and annotations").add_argument("dir", nargs="?", default="golden")
     e = sub.add_parser("eval", help="score output against the golden set").add_subparsers(dest="sub", required=True)
     es = e.add_parser("score")
-    es.add_argument("--golden", required=True)
+    es.add_argument("--golden", default=None, help="the annotation; without it only the descriptions are put up for review")
     es.add_argument("--pred", required=True)
     es.add_argument("--out", required=True)
     es.add_argument("--video", help="the video file; lets the review page play each annotated beat")
@@ -393,6 +414,8 @@ def main(argv: list[str] | None = None) -> int:
             videos = sorted(p for p in target.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES)
             if not videos:
                 raise ValueError(f"no video files in {target}")
+            if args.cuts_from:
+                raise ValueError("--cuts-from is for one video; give the video file, not a folder")
             # Each video is analysed and delivered independently; one failure does not stop the rest.
             codes = {}
             for video in videos:
@@ -408,6 +431,15 @@ def main(argv: list[str] | None = None) -> int:
             freed = pipeline.clean(Path(args.run_dir))
             print(f"freed {freed / 1e6:.1f} MB in {args.run_dir}")
             return 0
+        if args.cmd == "text":
+            # The stages that only read the observation, one after the other; each keeps what it finished.
+            run_dir, cfg = Path(args.run_dir), load_config(args.config)
+            if args.reviews:
+                corrections.update(run_dir, Path(args.reviews), cfg)
+            cards.generate(run_dir, cfg)
+            textstages.narrative(run_dir, cfg)
+            textstages.review(run_dir, cfg)
+            return 0 if _gates(run_dir)["dod"] else 2
         if args.cmd in ("cards", "narrative", "review", "gates"):
             run_dir = Path(args.run_dir)
             if args.cmd == "gates":
@@ -439,6 +471,7 @@ def main(argv: list[str] | None = None) -> int:
             golden_path = Path(args.golden) if args.golden else Path("golden") / f"{video.stem}.yaml"
             out = Path(args.out) if args.out else video.with_name(video.stem + "_annotate")
             page, notes = build_page(video, out, golden_path.stem, golden_path, args.threshold)
+            store.remember_video(video)
             for note in notes:
                 print(f"note: {note}")
             print(f"written: {page}")

@@ -123,6 +123,25 @@ def score(pred: dict, gold: dict) -> dict:
     shown = (lambda text: relabel(text, label_map)) if usable else (lambda text: text)
     hit_p = {pi for pi, _ in matched}
     hit_g = {gi for _, gi in matched}
+    gold_of = dict(matched)
+
+    def pair(pi: int) -> dict:
+        """What the reviewer judges: one description of the run, beside the annotated beat it was matched to, if any.
+
+        How a stretch is cut into beats has no right answer, so a description is reviewed whether or not the
+        annotation has a beat that starts where it does. Without one it is filed under its own start.
+        """
+        beat, gold = p_beats[pi], g_beats[gold_of[pi]] if pi in gold_of else None
+        return {
+            "gold_start": gold["start"] if gold else beat["start"],
+            "pred_start": beat["start"],
+            "pred_end": beat.get("end"),
+            "gold_note": gold.get("note", "") if gold else "",
+            "matched": gold is not None,
+            "pred_desc": shown(beat.get("desc", "")),
+            "pred_keyframes": [k["file"] for k in beat.get("keyframes", []) if k.get("file")],
+        }
+
     return {
         "shot_precision": _ratio(shot_hits, len(p_shots)),
         "shot_recall": _ratio(shot_hits, len(g_shots)),
@@ -135,16 +154,7 @@ def score(pred: dict, gold: dict) -> dict:
         # rewritten with the annotation's labels when "labels_rewritten" is true.
         "label_map": renamed,
         "labels_rewritten": usable,
-        "pairs": [
-            {
-                "gold_start": g_beats[gi]["start"],
-                "pred_start": p_beats[pi]["start"],
-                "gold_note": g_beats[gi].get("note", ""),
-                "pred_desc": shown(p_beats[pi].get("desc", "")),
-                "pred_keyframes": [k["file"] for k in p_beats[pi].get("keyframes", []) if k.get("file")],
-            }
-            for pi, gi in matched
-        ],
+        "pairs": [pair(pi) for pi in range(len(p_beats))],
         "missed": [b.get("note", "") or f"{b['start']}s" for i, b in enumerate(g_beats) if i not in hit_g],
         "spurious": [b.get("desc", "") or f"{b['start']}s" for i, b in enumerate(p_beats) if i not in hit_p],
     }
@@ -182,10 +192,11 @@ def render_report(video: str, metrics: dict, image_base: str = "") -> str:
             "",
             f"人工覆核：已覆核 {metrics['description_reviewed']} 筆，待覆核 {metrics['description_pending']} 筆。",
         ]
-    lines += ["", "## Matched beats", ""]
+    lines += ["", "## Descriptions", ""]
     for n, p in enumerate(metrics["pairs"], 1):
         lines += [
-            f"### {n}. gold {p['gold_start']:.2f}s / pred {p['pred_start']:.2f}s"
+            (f"### {n}. gold {p['gold_start']:.2f}s / pred {p['pred_start']:.2f}s" if p.get("matched", True)
+             else f"### {n}. pred {p['pred_start']:.2f}s（沒有對應的標註 beat）")
             + (f" — {_VERDICT[p.get('verdict')]}" if "verdict" in p else ""),
             "",
             f"- 標註：{p['gold_note'] or '-'}",

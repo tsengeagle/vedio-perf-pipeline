@@ -13,7 +13,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import llm, store
+from . import corrections, llm, store
 from .config import PipelineConfig
 from .pipeline import PROMPT_DIR, ask_json
 
@@ -156,6 +156,8 @@ def _beat_text(beat: dict, previous: dict | None, observation: dict, source: dic
         f"攝影：{beat.get('camera') or 'unknown'}",
         f"描述：{beat['desc']}",
     ]
+    if beat.get("desc_model"):
+        lines.append("（這段描述已由看過影片的人更正，以它為準。）")
     if beat.get("mood"):
         lines.append(f"氣氛（模型判斷）：{beat['mood']}")
     if beat.get("dialogue"):
@@ -179,8 +181,10 @@ def _render(card: dict) -> str:
         f"| 景別 | {card['shot_size'] or '-'} |",
         f"| 模式 | {card['prompt_mode']} |",
         "| 生成驗收狀態 | 待驗證 |",
-        "",
     ]
+    if card.get("description_source"):
+        out.append(f"| 描述來源 | {card['description_source']} |")
+    out.append("")
     for title, key in (
         ("必須保留", "must_preserve"), ("允許變更", "allowed_changes"),
         ("生成設計（非原片觀察）", "design_choices"), ("後製音訊", "audio_post"),
@@ -256,6 +260,7 @@ def generate(
     mode = source["prompt_mode"]
     if mode != cfg.prompt_mode:
         raise ValueError(f"run was observed in {mode} but config says {cfg.prompt_mode}")
+    observation = corrections.overlay(run_dir, observation)  # descriptions the review corrected
     model_cfg = cfg.cards.llm or cfg.llm
     system = load_card_prompt(mode)
     out_dir = run_dir / "cards"
@@ -292,6 +297,7 @@ def generate(
                     "initiator": beat["initiator"], "evidence": beat["keyframes"], "prompt_mode": mode,
                     "aspect_ratio": _aspect(source["width"], source["height"]),
                     "verification": "待驗證",
+                    "description_source": corrections.review_line(beat),
                 })
                 store.write_text(out_dir / f"{card_id}.md", _render(record))
                 store.write_text(out_dir / f"{card_id}.prompt.txt", prompt_text(record["prompt"]))

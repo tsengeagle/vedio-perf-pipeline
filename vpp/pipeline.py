@@ -254,11 +254,34 @@ def _audio_timeline(video, info, cfg, run_dir: Path, transcriber: Optional[Trans
     return speech, sounds, f"已讀取：{'、'.join(parts)}；{missing}"
 
 
-def _detected_cuts(video, cfg, run_dir: Path) -> Optional[list[float]]:
-    """None when detection is switched off (the model's own cut reports are used instead)."""
+def _same_cuts(a: list[float], b: list[float]) -> bool:
+    return len(a) == len(b) and all(abs(x - y) <= 0.05 for x, y in zip(a, b))
+
+
+def _found_cuts(video, cfg, out_root: Path) -> Optional[list[float]]:
+    """What the detection finds in this video, kept beside the runs: asked before a run directory is chosen."""
     if not cfg.sampling.scene_detection:
         return None
+    cache = Path(out_root) / f"cuts-{cfg.sampling.scene_threshold:g}.json"
+    cached = _read_json(cache)
+    if cached is None:
+        cached = {"threshold": cfg.sampling.scene_threshold, "cuts": media.detect_cuts(video, cfg.sampling.scene_threshold)}
+        store.write_json(cache, cached)
+    return cached["cuts"]
+
+
+def _detected_cuts(video, cfg, run_dir: Path, confirmed: Optional[list[float]] = None) -> Optional[list[float]]:
+    """None when detection is switched off (the model's own cut reports are used instead).
+
+    `confirmed`: cuts a person settled that are not the ones the detection finds; they are used as they are.
+    """
     cache = run_dir / "shots.json"
+    if confirmed is not None:
+        if (_read_json(cache) or {}).get("cuts") != confirmed:
+            store.write_json(cache, {"source": "annotation", "cuts": confirmed})
+        return confirmed
+    if not cfg.sampling.scene_detection:
+        return None
     cached = _read_json(cache)
     if cached is None:
         cached = {"threshold": cfg.sampling.scene_threshold,
@@ -357,8 +380,12 @@ def run(
     transcriber: Optional[Transcriber] = None,
     log: Callable[[str], None] = print,
     backoff: float = 2.0,
+    cuts: Optional[list[float]] = None,
 ) -> tuple[Path, dict]:
-    """Run (or resume) the observation pipeline. Returns the run directory and health metrics."""
+    """Run (or resume) the observation pipeline. Returns the run directory and health metrics.
+
+    `cuts`: the cuts a person confirmed (an annotation's). Without them the detection's are used as they are.
+    """
     started = time.monotonic()
     video = Path(video).resolve()
     info = media.probe(video)
@@ -369,15 +396,25 @@ def run(
         extra["cast"] = f"{prompts['cast_sha']}:{cfg.cast.frames_per_shot}" + (":reviewed" if cfg.cast.review else "")
     if cfg.observe.per_person:
         extra["observe"] = f"people:{prompts['people_sha']}"
-    fp = fingerprint(cfg, **extra)
     out_root = Path(out_root) if out_root else video.parent / f"{video.stem}_output"
+    confirmed, by_person = None, cuts is not None   # `cuts` is used for the model's own reports further down
+    if cuts is not None:
+        cuts = sorted(round(float(c), 3) for c in cuts)
+        found = _found_cuts(video, cfg, out_root)
+        # Confirming what the detection found changes nothing: it is the same run. Other cuts make other shots,
+        # and everything after is per shot, so they are another run.
+        if found is None or not _same_cuts(found, cuts):
+            confirmed = cuts
+            extra["cuts"] = hashlib.sha256(json.dumps(cuts).encode("utf-8")).hexdigest()[:12]
+    fp = fingerprint(cfg, **extra)
     run_dir = store.open_run(out_root, fp, {"video": video.name, "video_sha256": video_sha})
     _adopt_former_names(run_dir)
+    store.remember_video(video)
     log(f"[init] {video.name} {info.duration:.2f}s -> {run_dir}")
 
     stats = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
     timeline, sounds, audio_status = _audio_timeline(video, info, cfg, run_dir, transcriber)
-    detected = _detected_cuts(video, cfg, run_dir)
+    detected = _detected_cuts(video, cfg, run_dir, confirmed)
     plan = _plan(video, info, cfg, prompts, run_dir, stats, log, backoff, detected)
     segments = build_segments(plan, cfg)
 
@@ -508,7 +545,8 @@ def run(
 
     observation = {
         "video": video.stem, "characters": characters, "setting": setting, "shots": shots,
-        "shots_source": "model" if detected is None else f"ffmpeg scene score > {cfg.sampling.scene_threshold:g}",
+        "shots_source": "標註（人工確認，與偵測結果不同）" if confirmed is not None else "model" if detected is None
+        else f"ffmpeg scene score > {cfg.sampling.scene_threshold:g}" + ("，經人工確認" if by_person else ""),
         "model_shots": model_cuts, "beat_unit": cfg.beats.unit, "beats": beats,
     }
     if scanned is not None:

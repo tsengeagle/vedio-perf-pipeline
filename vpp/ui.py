@@ -24,7 +24,7 @@ from urllib.request import url2pathname
 
 import yaml
 
-from . import cast, castpage, golden, humanreview, media, store
+from . import cast, castpage, corrections, golden, humanreview, media, reader, store
 from .annotate import build_page
 from .config import load_config
 
@@ -93,6 +93,7 @@ class Workspace:
             self.data = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.data = {"videos": []}
+        self.data.setdefault("hidden", [])  # taken off the list by the person: not to be found again
 
     # ---- the list of videos ----
     def _write(self) -> None:
@@ -118,13 +119,82 @@ class Workspace:
             entry = {"id": video.stem, "path": str(video), "duration": info.duration, "codec": info.video_codec,
                      "threshold": None, "cuts": None}
             self.data["videos"].append(entry)
+            self.data["hidden"] = [p for p in self.data["hidden"] if p != str(video)]
             self._write()
+        store.remember_video(video)
         return entry
 
     def remove(self, vid: str) -> None:
         with self.lock:
+            self.data["hidden"] += [v["path"] for v in self.data["videos"] if v["id"] == vid and v["path"] not in self.data["hidden"]]
             self.data["videos"] = [v for v in self.data["videos"] if v["id"] != vid]
             self._write()
+
+    def discover(self, places: Optional[list[Path]] = None) -> int:
+        """Put on the list the videos this machine has worked on before; returns how many were new.
+
+        A video counts when a command noted it, or when it has an annotation, an annotation page or a run
+        beside it. Looked for next to the videos already known, where the golden manifest points, and in
+        `places` with the folders directly inside them (the user's Videos folder unless told otherwise).
+        """
+        folders: list[Path] = []
+        noted = [Path(p) for p in store.remembered_videos()]
+
+        def consider(folder: Path) -> None:
+            try:
+                folder = folder.expanduser().resolve()
+                if folder.is_dir() and folder not in folders:
+                    folders.append(folder)
+            except OSError:
+                pass
+
+        for path in [Path(v["path"]) for v in self.data["videos"]] + noted:
+            consider(path.parent)
+        try:
+            for listed in golden.load_manifest(self.golden / "manifest.yaml").videos:
+                if listed.path:
+                    consider(Path(listed.path).parent)
+        except ValueError:
+            pass
+        for place in [Path.home() / "Videos"] if places is None else places:
+            consider(place)
+            try:
+                for child in sorted(Path(place).iterdir()):
+                    if child.is_dir() and not child.name.startswith((".", "$")):
+                        consider(child)
+            except OSError:
+                pass
+
+        def worked_on(video: Path) -> bool:
+            stem, folder = video.stem, video.parent
+            return (video in noted or (self.golden / f"{stem}.yaml").is_file()
+                    or (folder / f"{stem}_annotate" / "index.html").is_file()
+                    or any((folder / f"{stem}_output").glob("run-*/manifest.json")))
+
+        found = []
+        skip = {v["path"] for v in self.data["videos"]} | set(self.data["hidden"])
+        taken = {v["id"] for v in self.data["videos"]}
+        for folder in folders:
+            try:
+                videos = sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_SUFFIXES and p.is_file())
+            except OSError:
+                continue
+            for video in videos:
+                if str(video) in skip or video.stem in taken or not worked_on(video):
+                    continue
+                try:
+                    info = media.probe(video)
+                except (media.MediaError, OSError, ValueError):
+                    continue
+                taken.add(video.stem)
+                found.append({"id": video.stem, "path": str(video), "duration": info.duration, "codec": info.video_codec,
+                              "threshold": None, "cuts": None})
+        with self.lock:
+            found = [e for e in found if all(v["id"] != e["id"] for v in self.data["videos"])]
+            if found:
+                self.data["videos"] += found
+                self._write()
+        return len(found)
 
     def detect(self, vid: str, threshold: Optional[float]) -> dict:
         """Find the cuts. Without a threshold: the configured one, then lower ones while nothing is found."""
@@ -170,8 +240,10 @@ class Workspace:
 
     # ---- what has been done ----
     def status(self, entry: dict) -> dict:
-        out = {**entry, "annotation": None, "run": None, "score": None, "review": None}
+        out = {**entry, "annotation": None, "run": None, "score": None, "review": None, "times": {},
+               "missing": not Path(entry["path"]).is_file()}
         ann = self.annotation(entry)
+        worked = [_mtime(ann), _mtime(self.eval_dir(entry) / "metrics.json")]
         if ann.is_file():
             try:
                 loaded = golden.load_annotation(ann)
@@ -183,19 +255,39 @@ class Workspace:
             observed, reviewed = run / "observation.json", run / cast.REVIEW_FILE
             state = {"dir": str(run), "name": run.name, "stage": "started", "beats": None, "segments": None,
                      "cast_page": (run / "cast_review.html").is_file(), "cast_saved": reviewed.is_file()}
-            if observed.is_file() and not (reviewed.is_file() and reviewed.stat().st_mtime > observed.stat().st_mtime):
+            page = run / "cast_review.html"
+            if reviewed.is_file():
+                # Confirmed after the observation was written: the observation has to follow.
+                state["stage"] = "done" if _mtime(observed) >= _mtime(reviewed) else "reviewed"
+            elif state["cast_page"] and _mtime(page) > _mtime(observed):
+                state["stage"] = "review"     # waiting for the person (also after the cast was scanned again)
+            elif observed.is_file():
                 state["stage"] = "done"
+            if state["stage"] == "done":
                 state["beats"] = len(_read(observed).get("beats", []))
                 state["segments"] = (_read(run / "health.json") or {}).get("segments_by_status")
-            elif reviewed.is_file():
-                state["stage"] = "reviewed"   # the cast is confirmed (again); the observation has to follow
-            elif state["cast_page"]:
-                state["stage"] = "review"     # waiting for the person
             out["run"] = state
+            # When each step was done, so that work of an earlier day is not taken for a step that was skipped.
+            out["times"] = {"scan": _mtime(run / "cast.json") or None, "cast": _mtime(reviewed) or None,
+                            "run": _mtime(observed) or None, "text": _mtime(run / "narrative.md") or None}
+            # Written from the observation: of an earlier observation they are not this one's.
+            fresh = _mtime(run / "narrative.md") >= _mtime(observed) > 0
+            used = corrections.summary(run)
+            state["text"] = {"cards": len(list((run / "cards").glob("card_*.md"))), "narrative": (run / "narrative.md").is_file(),
+                             "fresh": fresh, "dod": (_read(run / "gates.json") or {}).get("dod"),
+                             "corrected": used and used["corrected"], "uncorrected": used and used["uncorrected"],
+                             # The description review was changed since: what was written is of the earlier verdicts.
+                             "reviewed_since": fresh and self._review_digest(entry, observed) not in (None, used and used["digest"])}
+            worked += [_mtime(p) for p in run.iterdir()]
+        out["times"] = {**out["times"], "annotation": worked[0] or None, "score": worked[1] or None}
+        out["worked"] = max(worked) or None  # when it was last worked on, for the order of the list
         metrics = _read(self.eval_dir(entry) / "metrics.json")
+        # Of an earlier observation, the numbers say nothing about this one.
+        if metrics and run is not None and _mtime(self.eval_dir(entry) / "metrics.json") < _mtime(run / "observation.json"):
+            metrics = {}
         if metrics:
             keys = ("shot_precision", "shot_recall", "beat_precision", "beat_recall", "beat_start_mae", "initiator_accuracy",
-                    "description_correct_rate", "description_reviewed", "description_pending", "label_map")
+                    "description_correct_rate", "description_reviewed", "description_pending", "label_map", "annotated")
             out["score"] = {k: metrics.get(k) for k in keys}
             out["score"]["missed"] = metrics.get("missed", [])
         return out
@@ -208,20 +300,59 @@ class Workspace:
         except (OSError, ValueError) as exc:
             config = {"path": str(self.config), "error": str(exc).splitlines()[0]}
         return {"config": config, "golden": str(self.golden), "job": self.job.state(),
-                "videos": [self.status(v) for v in self.data["videos"]]}
+                "videos": sorted((self.status(v) for v in list(self.data["videos"])), key=lambda v: -(v["worked"] or 0))}
 
     # ---- commands ----
     def run(self, vid: str, full: bool) -> None:
         entry = self.entry(vid)
-        self.job.start("run", vid, ["run", entry["path"], "--config", str(self.config)] + (["--full"] if full else []), self.root)
+        args = ["run", entry["path"], "--config", str(self.config)] + (["--full"] if full else [])
+        try:   # the cuts the person confirmed, when there is an annotation that can be read
+            golden.load_annotation(self.annotation(entry))
+            args += ["--cuts-from", str(self.annotation(entry))]
+        except ValueError:
+            pass
+        self.job.start("run", vid, args, self.root)
+
+    def rescan(self, vid: str) -> None:
+        """Ask the model again who is in each shot. The saved review was of the earlier answer, so it is set aside."""
+        entry = self.entry(vid)
+        if self.job.running():
+            raise UiError("另一個工作還在執行，請等它結束或先按停止")
+        run = self.run_dir(entry)
+        if run is not None:
+            for old in [*run.glob("cast/*.json"), run / "cast.json", run / "cast_review.html"]:
+                old.unlink(missing_ok=True)
+            if (run / cast.REVIEW_FILE).is_file():
+                os.replace(run / cast.REVIEW_FILE, run / "cast_review.previous.json")
+        self.run(vid, False)
+
+    def _review_digest(self, entry: dict, observed: Path) -> Optional[str]:
+        """What the description review says about this observation now; None when it says nothing."""
+        try:
+            observation = json.loads(observed.read_text(encoding="utf-8"))
+            reviews = humanreview.load(self.reviews(entry), entry["id"])
+            return corrections.digest(observation, reviews) if corrections.matches(observation, reviews) else None
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def text(self, vid: str) -> None:
+        """Cards, narrative and review from the observation there is; the observation itself is not run again."""
+        entry = self.entry(vid)
+        run = self.run_dir(entry)
+        if run is None or not (run / "observation.json").is_file():
+            raise UiError("還沒有觀察結果；先做完「觀察」")
+        args = ["text", str(run), "--config", str(self.config)]
+        if self.reviews(entry).is_file():
+            args += ["--reviews", str(self.reviews(entry))]
+        self.job.start("text", vid, args, self.root)
 
     def score_args(self, entry: dict) -> list[str]:
         run = self.run_dir(entry)
         if run is None or not (run / "observation.json").is_file():
-            raise UiError("還沒有執行結果可以評分")
-        if not self.annotation(entry).is_file():
-            raise UiError("還沒有標註；先做「標註」再評分")
-        return ["eval", "score", "--golden", str(self.annotation(entry)), "--pred", str(run / "observation.json"),
+            raise UiError("還沒有觀察結果；先做完「觀察」")
+        # The annotation is optional: without it the descriptions are still put up for review.
+        with_annotation = ["--golden", str(self.annotation(entry))] if self.annotation(entry).is_file() else []
+        return ["eval", "score", *with_annotation, "--pred", str(run / "observation.json"),
                 "--out", str(self.eval_dir(entry)), "--video", entry["path"], "--reviews", str(self.reviews(entry))]
 
     def doctor(self) -> None:
@@ -231,8 +362,13 @@ class Workspace:
         self.job.start("score", vid, self.score_args(self.entry(vid)), self.root)
 
     # ---- pages ----
-    def page(self, kind: str, vid: str) -> str:
+    def page(self, kind: str, vid: str, doc: Optional[str] = None) -> str:
         entry = self.entry(vid)
+        if kind == "report":
+            run = self.run_dir(entry)
+            if run is None or not (run / "report.md").is_file():
+                raise UiError("還沒有報告；先做完「觀察」")
+            return reader.page(run, vid, doc, f"/run/{_quote(vid)}/")
         if kind == "annotate":
             if entry["cuts"] is None:
                 self.detect(vid, None)
@@ -242,7 +378,7 @@ class Workspace:
             run = self.run_dir(entry)
             target = run / "cast_review.html" if run else None
             if target is None or not target.is_file():
-                raise UiError("還沒有角色掃描的結果；先按「執行」")
+                raise UiError("還沒有角色掃描的結果；先按「開始掃描角色」")
         elif kind == "review":
             # Scored again on every visit, so the page always shows the descriptions of the latest run.
             from .cli import main
@@ -261,7 +397,7 @@ class Workspace:
             # today's page, so that it saves through the interface.
             line = next((l for l in text.splitlines() if l.startswith("const DATA = ") and l.endswith(";")), None)
             if line is None:
-                raise UiError("角色覆核頁的內容讀不出來；再按一次「執行」讓它重新產生")
+                raise UiError("角色覆核頁的內容讀不出來；按「重新掃描角色」讓它重新產生")
             text = (castpage._TEMPLATE.read_text(encoding="utf-8")
                     .replace("__TITLE__", html.escape(Path(entry["path"]).name))
                     .replace("__DATA__", line[len("const DATA = "):-1]))
@@ -308,6 +444,13 @@ class Workspace:
             raise UiError(f"無法讀取：{exc}") from exc
         parent = str(here.parent) if here.parent != here else None
         return {"dir": str(here), "parent": parent, "folders": folders, "videos": videos}
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _read(path: Path) -> dict:
@@ -408,13 +551,8 @@ def make_handler(ws: Workspace) -> type[BaseHTTPRequestHandler]:
                     return self._json(ws.state())
                 if url.path == "/api/browse":
                     return self._json(ws.browse(query.get("dir", "")))
-                if url.path == "/api/report":
-                    run = ws.run_dir(ws.entry(query.get("id", "")))
-                    report = run / "report.md" if run else None
-                    text = report.read_text(encoding="utf-8") if report and report.is_file() else ""
-                    return self._json({"text": text})
                 if url.path.startswith("/page/"):
-                    text = ws.page(url.path.split("/")[2], query.get("id", ""))
+                    text = ws.page(url.path.split("/")[2], query.get("id", ""), query.get("doc"))
                     return self._send(text.encode("utf-8"), "text/html; charset=utf-8")
                 if url.path == "/file":
                     return self._file(_local_path(query.get("path", "")))
@@ -444,12 +582,18 @@ def make_handler(ws: Workspace) -> type[BaseHTTPRequestHandler]:
                 if url.path == "/api/add":
                     entry = ws.add(data.get("path", ""))
                     ws.detect(entry["id"], None)
+                elif url.path == "/api/scan":
+                    ws.discover()
                 elif url.path == "/api/remove":
                     ws.remove(data.get("id", ""))
                 elif url.path == "/api/detect":
                     ws.detect(data.get("id", ""), float(data["threshold"]) if data.get("threshold") else None)
                 elif url.path == "/api/run":
                     ws.run(data.get("id", ""), bool(data.get("full")))
+                elif url.path == "/api/rescan":
+                    ws.rescan(data.get("id", ""))
+                elif url.path == "/api/text":
+                    ws.text(data.get("id", ""))
                 elif url.path == "/api/score":
                     ws.score(data.get("id", ""))
                 elif url.path == "/api/doctor":
@@ -467,18 +611,28 @@ def make_handler(ws: Workspace) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address) -> None:
+        # A browser drops connections it no longer needs (a spare one it opened, a video it stopped loading).
+        # That is not an error of ours, and a traceback in the terminal looks like one.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
 def make_server(ws: Workspace, port: int = 8770) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ws))
+    server = Server(("127.0.0.1", port), make_handler(ws))
     server.daemon_threads = True
     return server
 
 
 def serve(root: Path, config: Path, port: int, open_browser: bool) -> int:
     ws = Workspace(root, config)
+    found = ws.discover()
     server = make_server(ws, port)
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"vpp ui: {address}  (Ctrl+C to stop)")
     print(f"config: {ws.config}\ngolden: {ws.golden}")
+    print(f"videos: {len(ws.data['videos'])}" + (f" ({found} found on this machine since last time)" if found else ""))
     if open_browser:
         import webbrowser
         webbrowser.open(address)

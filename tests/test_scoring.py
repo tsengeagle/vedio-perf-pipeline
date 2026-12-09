@@ -38,7 +38,13 @@ def test_score_shots_and_beats():
     assert m["initiator_accuracy"] == pytest.approx(2 / 3)
     assert m["initiator_scored"] == 3
     assert m["pairs"][0]["pred_keyframes"] == []
-    assert [(p["gold_note"], p["pred_desc"]) for p in m["pairs"]] == [("g1", "p1"), ("g2", "p2"), ("g3", "p3")]
+    # Every description is put up for review; one without an annotated beat is filed under its own start.
+    assert [(p["gold_note"], p["pred_desc"], p["matched"]) for p in m["pairs"]] == [
+        ("g1", "p1", True), ("g2", "p2", True), ("g3", "p3", True), ("", "extra", False)]
+    assert m["pairs"][3]["gold_start"] == 22.0 and m["pairs"][3]["pred_end"] == 23.0
+    # Nothing annotated: the descriptions are all there is to judge.
+    alone = score(pred, {})
+    assert [p["matched"] for p in alone["pairs"]] == [False] * 4 and alone["beat_recall"] is None
     assert m["missed"] == ["g4"] and m["spurious"] == ["extra"]
 
 
