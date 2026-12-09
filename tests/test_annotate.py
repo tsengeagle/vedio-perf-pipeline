@@ -18,10 +18,10 @@ def page_data(page):
 
 
 def test_draft_keeps_what_is_usable_in_an_unfinished_file(tmp_path):
-    assert read_draft(None) == read_draft(tmp_path / "missing.yaml") == {"characters": 2, "shots": [], "beats": []}
+    assert read_draft(None) == read_draft(tmp_path / "missing.yaml") == {"characters": 2, "shots": [], "not_cuts": [], "beats": []}
     path = tmp_path / "clip.yaml"
-    path.write_text("video: clip\ncharacters: 3\nshots: [5.5, 2, 2, -1, x]\nbeats:   # TODO\n", encoding="utf-8")
-    assert read_draft(path) == {"characters": 3, "shots": [2.0, 5.5], "beats": []}
+    path.write_text("video: clip\ncharacters: 3\nshots: [5.5, 2, 2, -1, x]\nnot_cuts: [7, x]\nbeats:   # TODO\n", encoding="utf-8")
+    assert read_draft(path) == {"characters": 3, "shots": [2.0, 5.5], "not_cuts": [7.0], "beats": []}
     path.write_text(yaml.safe_dump({"video": "clip", "characters": 99, "beats": [
         {"start": 4, "end": 6, "initiator": "B", "tags": ["contact", "nonsense", "gaze"], "note": "B 伸手"},
         {"start": 1}, {"end": 3}, "junk"]}, allow_unicode=True), encoding="utf-8")

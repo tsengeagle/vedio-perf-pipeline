@@ -25,7 +25,7 @@ def test_golden_check_without_local_video_warns_but_passes(tmp_path, capsys):
 
 def test_golden_check_fails_on_bad_annotation_and_unlisted_video(tmp_path, capsys):
     g = _golden(tmp_path)
-    (g / "bad.yaml").write_text("video: x\nbeats: []\n", encoding="utf-8")
+    (g / "bad.yaml").write_text("video: x\nshots: [3, 1]\nbeats: []\n", encoding="utf-8")
     (g / "other.yaml").write_text("video: other\nbeats:\n  - {start: 0, end: 1}\n", encoding="utf-8")
     assert main(["golden", "check", str(g)]) == 1
     out = capsys.readouterr().out

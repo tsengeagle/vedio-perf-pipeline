@@ -248,7 +248,10 @@ class Workspace:
         if ann.is_file():
             try:
                 loaded = golden.load_annotation(ann)
-                out["annotation"] = {"beats": len(loaded.beats), "shots": len(loaded.shots) + 1}
+                out["annotation"] = {"beats": len(loaded.beats), "shots": len(loaded.shots) + 1, "cuts": loaded.shots,
+                                     # Detected candidates nobody said yes or no to: the page asks about them again.
+                                     "pending": sum(not any(abs(c - d) < 0.05 for d in loaded.shots + loaded.not_cuts)
+                                                    for c in entry.get("cuts") or [])}
             except ValueError as exc:
                 out["annotation"] = {"error": str(exc).splitlines()[0]}
         run = self.run_dir(entry)
@@ -286,7 +289,8 @@ class Workspace:
                              "corrected": used and used["corrected"], "uncorrected": used and used["uncorrected"],
                              # The description review was changed since: what was written is of the earlier verdicts.
                              "reviewed_since": fresh and self._review_digest(entry, observed) not in (None, used and used["digest"])}
-            state["threshold"] = (_read(run / "shots.json") or {}).get("threshold")
+            cut = _read(run / "shots.json") or {}
+            state["threshold"], state["cuts"] = cut.get("threshold"), cut.get("cuts")
             made = (_read(run / comfy.FILE) or {}).get("cards")
             if made is not None:
                 state["generated"] = {"made": sum(c["status"] == comfy.OK for c in made), "cards": len(made),
@@ -327,8 +331,10 @@ class Workspace:
             # The threshold the cuts on this page were found with is the one the run uses: one place to set it.
             args += ["--scene-threshold", f"{entry['threshold']:g}"]
         try:   # the cuts the person confirmed, when there is an annotation that can be read
-            golden.load_annotation(self.annotation(entry))
-            args += ["--cuts-from", str(self.annotation(entry)), "--beats-from", str(self.annotation(entry))]
+            marked = golden.load_annotation(self.annotation(entry))
+            args += ["--cuts-from", str(self.annotation(entry))]
+            if marked.beats:   # marked after the cast review; until then the model cuts the beats
+                args += ["--beats-from", str(self.annotation(entry))]
         except ValueError:
             pass
         self.job.start("run", vid, args, self.root)
@@ -390,6 +396,11 @@ class Workspace:
             raise UiError("還沒有觀察結果；先做完「觀察」")
         # The annotation is optional: without it the descriptions are still put up for review.
         with_annotation = ["--golden", str(self.annotation(entry))] if self.annotation(entry).is_file() else []
+        try:   # one with only the cuts confirmed has nothing to score against yet
+            if with_annotation and not golden.load_annotation(self.annotation(entry)).beats:
+                with_annotation = []
+        except ValueError:
+            pass
         return ["eval", "score", *with_annotation, "--pred", str(run / "observation.json"),
                 "--out", str(self.eval_dir(entry)), "--video", entry["path"], "--reviews", str(self.reviews(entry))]
 
