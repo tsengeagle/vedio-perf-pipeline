@@ -221,6 +221,18 @@ vpp ui
 
 之後修改覆核結果再重跑，只有觀察與之後的步驟重做，角色掃描不重跑。經人覆核的執行結果在 `observation.json` 的 `cast.source` 記為 `human`，評分的 `metrics.json` 以 `cast_source` 標示，不要和無人覆核的結果直接比較。整個資料夾批次執行時，每支影片都會各自停在覆核；`vpp eval batch` 遇到等待覆核的影片會略過。不需要人看的執行請設 `cast.review: false`。
 
+### 姿態偵測（選用）
+
+視覺模型描述的是「這種動作通常長什麼樣」，容易寫出畫面上沒有的手勢；姿態模型量的是關節實際在哪裡。`pose.enabled: true` 時：
+
+1. 角色掃描之後，用 RTMO 每秒量 4 格（`pose.fps`）每個人的 17 個關節，只用 CPU，結果存在 `pose.json`。開關這個設定不會換執行目錄，角色掃描不必重做。
+2. 角色覆核頁的方框改用姿態模型量到的人形外框，框裡畫出骨架（白點是手腕）；代號沿用視覺模型給重疊方框的代號，認錯就照原本的方式點代號改掉。存檔後骨架就跟著你確認的角色走，兩個人交錯時也是。
+3. 觀察的每一次請求會多一段「姿態量測」：手在不在臉旁、有沒有舉過肩、人有沒有橫向移動、兩個人的左右順序有沒有換。模型被要求不得寫出與它矛盾的動作。加了這一段，各區間會重新觀察。
+
+量到的只說不受鏡頭影響、或已經扣掉鏡頭影響的事：手相對於自己的臉和肩、兩人的左右順序；橫向移動會先扣掉鏡頭的橫移（用遮掉人之後的背景量）。鏡頭的推近、拉遠、變焦目前量不到，所以身形變大只會說「走近鏡頭，或鏡頭在推拉」。人有一部分在畫面外時不說位置；手被衣服蓋住或在畫面外時會直說量不到。沒有做角色覆核（`cast.review: false`）時沒有人確認骨架是誰，就不會交給觀察。
+
+安裝：`pip install -e ".[pose]"`（numpy、onnxruntime），並把 RTMO 的 ONNX 模型放到 `pose.model` 指的位置（預設 `~/.vpp/models/rtmo-s/end2end.onnx`）。模型來自 OpenMMLab 的 MMPose（Apache-2.0），下載 `rtmo-s_8xb32-600e_body7-640x640` 的 ONNX 壓縮檔後解開取出 `end2end.onnx`。缺套件或缺模型時，執行會印出 `[pose] skipped: …` 然後照常進行。
+
 ## 輸出
 
 | 檔案 | 內容 |
@@ -236,6 +248,7 @@ vpp ui
 | `cards/card_NNN.prompt.txt` | 只有英文 Prompt，可直接貼入影片模型或交給腳本 |
 | `source.json`、`shots.json`、`plan.json`、`audio_timeline.json`、`sound_activity.json`、`review.json` | 各階段的中間結果 |
 | `cast.json`、`cast/sNNNN.json`、`cast/sNNNN/*.jpg`、`cast/bNNNN.json` | 角色掃描的結果（模型原本的回答）、每個鏡頭的檢查點與取樣影格、各影格的方框 |
+| `pose.json` | 姿態偵測量到的每個人的外框與關節（`pose.enabled` 時） |
 | `cast_review.html`、`cast_review.json` | 角色覆核頁，以及人確認後的角色與各鏡頭在場的人 |
 | `segments/sNNNN.json`、`phases/pNNNN.json`、`cards/card_NNN.json`、`narrative.json` | 檢查點，含模型原始回覆 |
 
