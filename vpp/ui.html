@@ -94,9 +94,7 @@ function flash(text) {
 const STARTS = ["/api/run", "/api/rescan", "/api/text", "/api/generate", "/api/score", "/api/doctor"];
 async function post(path, body) {
   if (STARTS.includes(path) && typeof edits === "object" && Object.keys(edits).length) {
-    if (!confirm("「調整設定」裡有改了還沒儲存的設定。
-
-按「確定」先儲存再開始；按「取消」就不開始。")) return null;
+    if (!confirm("「調整設定」裡有改了還沒儲存的設定。按「確定」先儲存再開始；按「取消」就不開始。")) return null;
     await saveSettings();
     if (Object.keys(edits).length) return null;   // the file refused them: the reason is on the page
   }
