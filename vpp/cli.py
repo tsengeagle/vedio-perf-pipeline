@@ -199,6 +199,8 @@ def _score_one(ann, pred_path: Path, out: Path, reviews_path: Path | None, video
     name = ann.video if ann is not None else pred["video"]
     metrics = scoring.score(pred, ann.model_dump() if ann is not None else {})
     metrics["annotated"] = ann is not None
+    # Which observation was scored: its file is written again by every run, also when nothing in it changed.
+    metrics["observation_sha"] = textstages.observation_sha(pred)
     if ann is None:
         metrics.update({key: None for key in _NEEDS_ANNOTATION}, initiator_scored=0, missed=[], spurious=[])
     # "human" when a person confirmed who is who: such a run is not comparable with an unattended one.
